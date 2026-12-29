@@ -1,0 +1,23 @@
+#!/sbin/openrc-run
+description="MediaTek WMT/STP connectivity bring-up daemon (replaces wmt_loader/wmt_launcher)"
+
+command="/usr/local/bin/wmtd"
+command_args="${WMTD_ARGS:---device /dev/stpwmt --metrics-listen ${WMTD_METRICS_LISTEN:-127.0.0.1:9109}}"
+command_background="yes"
+pidfile="/run/begoniar-wmtd.pid"
+output_log="/var/log/begoniar-wmtd.log"
+error_log="/var/log/begoniar-wmtd.log"
+
+depend() {
+    need localmount
+    after begoniar-firewall
+    before wpa_supplicant
+}
+
+start_pre() {
+    /usr/local/bin/begoniar-wifi-modules pre
+}
+
+start_post() {
+    /usr/local/bin/begoniar-wifi-modules post
+}

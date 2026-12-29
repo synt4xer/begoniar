@@ -1,0 +1,40 @@
+#!/bin/sh
+set -eu
+
+# Configure iptables/ip6tables default-deny inbound policy on wlan0.
+# Expose OS services strictly on tailscale0 and usb0.
+# Outbound internet access remains unrestricted.
+
+IPTABLES="${IPTABLES:-iptables-legacy}"
+IP6TABLES="${IP6TABLES:-ip6tables-legacy}"
+WAN_IF="${WAN_IF:-wlan0}"
+TRUSTED_IFS="${TRUSTED_IFS:-tailscale0 usb0}"
+ALLOWED_TCP_PORTS="${ALLOWED_TCP_PORTS:-22}"
+
+apply_rules() {
+    cmd="$1"
+    icmp_proto="$2"
+
+    # Flush INPUT and set default-deny before re-adding explicit allows.
+    "$cmd" -P INPUT DROP
+    "$cmd" -F INPUT
+    "$cmd" -P OUTPUT ACCEPT
+
+    # Allow loopback and established/related return traffic.
+    "$cmd" -A INPUT -i lo -j ACCEPT
+    "$cmd" -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+
+    # Allow OS services and ICMP strictly on trusted interfaces.
+    for iface in $TRUSTED_IFS; do
+        "$cmd" -A INPUT -i "$iface" -p "$icmp_proto" -j ACCEPT
+        for port in $ALLOWED_TCP_PORTS; do
+            "$cmd" -A INPUT -i "$iface" -p tcp --dport "$port" -j ACCEPT
+        done
+    done
+
+    # Explicit default-deny rule on wlan0 for clarity in counters/audits.
+    "$cmd" -A INPUT -i "$WAN_IF" -j DROP
+}
+
+apply_rules "$IPTABLES" icmp
+apply_rules "$IP6TABLES" icmpv6

@@ -1,0 +1,37 @@
+From: begoniar <dev@begoniar.local>
+Subject: [PATCH] mtk_sys_timer: guard ADSP_A_OSTIMER_BUFFER when ADSP DTCM is unmapped
+
+On stock MIUI V12.5.6.0.RGGIDXM DTB, ADSP_A_DTCM_SHARE_BASE is NULL, so
+ADSP_A_OSTIMER_BUFFER (ADSP_A_DTCM_SHARE_BASE - 0x40) evaluates to
+0xffffffffffffffc0 and crashes sys_timer_timesync_sync_base_internal() at
+~3.52s. Guard both ADSP sync paths against an unmapped DTCM share base.
+---
+ drivers/misc/mediatek/timer/timesync/mtk_sys_timer.c | 10 ++++++----
+ 1 file changed, 6 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/misc/mediatek/timer/timesync/mtk_sys_timer.c b/drivers/misc/mediatek/timer/timesync/mtk_sys_timer.c
+index 0000000..0000000 100644
+--- a/drivers/misc/mediatek/timer/timesync/mtk_sys_timer.c
++++ b/drivers/misc/mediatek/timer/timesync/mtk_sys_timer.c
+@@ -261,7 +261,7 @@ sys_timer_timesync_sync_base_internal(unsigned int flag)
+ 	}
+ 
+ #ifdef CONFIG_MTK_AUDIODSP_SUPPORT
+-	if (freeze == 0 && unfreeze == 0) {
++	if (freeze == 0 && unfreeze == 0 && ADSP_A_DTCM_SHARE_BASE) {
+ 	/* sync with adsp */
+ 		adsp_enable_dsp_clk(true);
+ 
+@@ -303,8 +303,10 @@ void sys_timer_timesync_sync_adsp(unsigned int flag)
+ 	freeze = (flag & SYS_TIMER_TIMESYNC_FLAG_FREEZE) ? 1 : 0;
+ #ifdef CONFIG_MTK_AUDIODSP_SUPPORT
+ 	/* sync with adsp */
+-	sys_timer_timesync_update_ram(ADSP_A_OSTIMER_BUFFER,
+-		freeze, tick, ts);
++	if (ADSP_A_DTCM_SHARE_BASE) {
++		sys_timer_timesync_update_ram(ADSP_A_OSTIMER_BUFFER,
++			freeze, tick, ts);
++	}
+ #endif
+ 	spin_unlock_irqrestore(&timesync_cxt.lock, irq_flags);
+ 

@@ -1,0 +1,24 @@
+From: begoniar <dev@begoniar.local>
+Subject: [PATCH] mm/page_alloc: avoid -Warray-compare under GCC 12
+
+GCC 12 flags direct comparisons between linker-symbol arrays in adj_init_size.
+Compare decayed element pointers explicitly instead.
+---
+ mm/page_alloc.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/mm/page_alloc.c b/mm/page_alloc.c
+index 0000000..0000000 100644
+--- a/mm/page_alloc.c
++++ b/mm/page_alloc.c
+@@ -6827,7 +6827,7 @@ void __init mem_init_print_info(const char *str)
+ 	 */
+ #define adj_init_size(start, end, size, pos, adj) \
+ 	do { \
+-		if (start <= pos && pos < end && size > adj) \
++		if (&start[0] <= &pos[0] && &pos[0] < &end[0] && size > adj) \
+ 			size -= adj; \
+ 	} while (0)
+ 
+-- 
+2.39.0

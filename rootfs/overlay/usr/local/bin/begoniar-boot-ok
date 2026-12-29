@@ -1,0 +1,114 @@
+#!/bin/sh
+set -eu
+
+STATE_PATH="${BEGONIAR_BOOT_STATE_PATH:-/data/boot-state.json}"
+
+if [ ! -f "$STATE_PATH" ]; then
+    echo "begoniar-boot-ok: missing $STATE_PATH, skipping" >&2
+    exit 0
+fi
+
+# Strictly parse boot-state.json (canonical or compact) without external JSON dependencies.
+parsed=$(awk '
+BEGIN {
+    buf = ""
+    err = ""
+}
+{
+    buf = buf " " $0
+}
+END {
+    gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, "", buf)
+    if (substr(buf, 1, 1) != "{" || substr(buf, length(buf), 1) != "}") {
+        print "ERR: expected JSON object"
+        exit 1
+    }
+    inner = substr(buf, 2, length(buf) - 2)
+    gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, "", inner)
+    if (inner == "") {
+        print "ERR: empty JSON object"
+        exit 1
+    }
+    n = split(inner, pairs, ",")
+    for (i = 1; i <= n; i++) {
+        p = pairs[i]
+        gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, "", p)
+        if (p == "") {
+            print "ERR: empty field or trailing comma"
+            exit 1
+        }
+        c = index(p, ":")
+        if (c == 0) {
+            print "ERR: missing colon"
+            exit 1
+        }
+        k = substr(p, 1, c - 1)
+        v = substr(p, c + 1)
+        gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, "", k)
+        gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, "", v)
+        if (k == "\"active\"") {
+            if ("active" in seen) { print "ERR: duplicate active"; exit 1 }
+            if (v != "\"a\"" && v != "\"b\"") { print "ERR: invalid active"; exit 1 }
+            seen["active"] = substr(v, 2, 1)
+        } else if (k == "\"healthy\"") {
+            if ("healthy" in seen) { print "ERR: duplicate healthy"; exit 1 }
+            if (v != "\"a\"" && v != "\"b\"") { print "ERR: invalid healthy"; exit 1 }
+            seen["healthy"] = substr(v, 2, 1)
+        } else if (k == "\"pending\"") {
+            if ("pending" in seen) { print "ERR: duplicate pending"; exit 1 }
+            if (v == "null") {
+                seen["pending"] = ""
+            } else if (v == "\"a\"" || v == "\"b\"") {
+                seen["pending"] = substr(v, 2, 1)
+            } else {
+                print "ERR: invalid pending"
+                exit 1
+            }
+        } else if (k == "\"attempts\"") {
+            if ("attempts" in seen) { print "ERR: duplicate attempts"; exit 1 }
+            if (v !~ /^(0|[1-9][0-9]*)$/) { print "ERR: invalid attempts"; exit 1 }
+            seen["attempts"] = v
+        } else {
+            print "ERR: unknown key " k
+            exit 1
+        }
+    }
+    if (!("active" in seen) || !("healthy" in seen) || !("pending" in seen) || !("attempts" in seen)) {
+        print "ERR: missing required field"
+        exit 1
+    }
+    print seen["active"] " " seen["healthy"] " " (seen["pending"] == "" ? "null" : seen["pending"])
+}
+' "$STATE_PATH") || {
+    echo "begoniar-boot-ok: invalid state file $STATE_PATH: $parsed" >&2
+    exit 1
+}
+
+active=$(printf '%s\n' "$parsed" | awk '{print $1}')
+healthy=$(printf '%s\n' "$parsed" | awk '{print $2}')
+pending=$(printf '%s\n' "$parsed" | awk '{print $3}')
+
+if [ "$pending" = "a" ] || [ "$pending" = "b" ]; then
+    target="$pending"
+elif [ "$active" = "a" ] || [ "$active" = "b" ]; then
+    target="$active"
+else
+    target="$healthy"
+fi
+
+state_dir=$(dirname "$STATE_PATH")
+tmp="${state_dir}/.boot-state.json.tmp.$$"
+
+cat > "$tmp" <<EOF
+{
+  "active": "$target",
+  "healthy": "$target",
+  "pending": null,
+  "attempts": 0
+}
+EOF
+
+sync "$tmp" 2>/dev/null || sync
+mv -f "$tmp" "$STATE_PATH"
+sync "$state_dir" 2>/dev/null || sync
+echo "begoniar-boot-ok: confirmed slot=$target"

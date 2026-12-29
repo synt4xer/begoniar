@@ -1,0 +1,52 @@
+From: begoniar <dev@begoniar.local>
+Subject: [PATCH] mt6785: fix duplicate const and misleading indentation under GCC 12
+
+Fixes two vendor-tree -Werror failures on native arm64 GCC 12:
+- sound/soc/mediatek/mt6785/mt6785-misc-control.c: duplicate 'const' specifier
+- drivers/input/keyboard/mediatek/mt6785/hal_kpd.c: misleading indentation after for loop
+---
+ drivers/input/keyboard/mediatek/mt6785/hal_kpd.c | 6 +++---
+ sound/soc/mediatek/mt6785/mt6785-misc-control.c  | 4 ++--
+ 2 files changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/input/keyboard/mediatek/mt6785/hal_kpd.c b/drivers/input/keyboard/mediatek/mt6785/hal_kpd.c
+index 0000000..0000000 100644
+--- a/drivers/input/keyboard/mediatek/mt6785/hal_kpd.c
++++ b/drivers/input/keyboard/mediatek/mt6785/hal_kpd.c
+@@ -143,9 +143,9 @@ void kpd_init_keymap_state(u16 keymap_state[])
+ 
+ 	for (i = 0; i < KPD_NUM_MEMS; i++)
+ 		keymap_state[i] = kpd_keymap_state[i];
+-		kpd_info("init_keymap_state done: %x %x %x %x %x!\n",
+-			keymap_state[0], keymap_state[1], keymap_state[2],
+-		 keymap_state[3], keymap_state[4]);
++	kpd_info("init_keymap_state done: %x %x %x %x %x!\n",
++		 keymap_state[0], keymap_state[1], keymap_state[2],
++		 keymap_state[3], keymap_state[4]);
+ }
+ 
+ void kpd_set_debounce(u16 val)
+diff --git a/sound/soc/mediatek/mt6785/mt6785-misc-control.c b/sound/soc/mediatek/mt6785/mt6785-misc-control.c
+index 0000000..0000000 100644
+--- a/sound/soc/mediatek/mt6785/mt6785-misc-control.c
++++ b/sound/soc/mediatek/mt6785/mt6785-misc-control.c
+@@ -40,7 +40,7 @@ static const char *const mt6785_sgen_mode_str[] = {
+ 	"OFF",    "O3",     "O4",
+ };
+ 
+-static const int const mt6785_sgen_mode_idx[] = {
++static const int mt6785_sgen_mode_idx[] = {
+ 	0, 1, 2, 3,
+ 	4, 5, 6, 7,
+ 	8, 9, 10, 11,
+@@ -65,7 +65,7 @@ static const char *const mt6785_sgen_rate_str[] = {
+ 	"192k"
+ };
+ 
+-static const int const mt6785_sgen_rate_idx[] = {
++static const int mt6785_sgen_rate_idx[] = {
+ 	0, 1, 2, 4,
+ 	5, 6, 8, 9,
+ 	10, 11, 12, 13,
+-- 
+2.39.0

@@ -1,0 +1,59 @@
+#!/bin/sh
+set -eu
+
+# Load MediaTek MT6785 connectivity kernel modules in strict order:
+#   pre:  wmt_drv.ko (exposes /dev/stpwmt)
+#   post: wmt_chrdev_wifi.ko -> wlan_drv_gen4m.ko (after wmtd brings up WMT)
+
+phase="${1:-}"
+KVER="${KVER:-$(uname -r)}"
+MOD_DIR="${MOD_DIR:-/lib/modules/$KVER}"
+STPWMT_DEV="${STPWMT_DEV:-/dev/stpwmt}"
+FIRMWARE_DIR="${FIRMWARE_DIR:-/vendor/firmware}"
+INSMOD="${INSMOD:-insmod}"
+MODPROBE="${MODPROBE:-modprobe}"
+WAIT_SECS="${WAIT_SECS:-10}"
+
+load_module() {
+    mod_name="$1"
+    mod_file="$MOD_DIR/${mod_name}.ko"
+    if [ -f "$mod_file" ]; then
+        "$INSMOD" "$mod_file"
+    else
+        "$MODPROBE" "$mod_name"
+    fi
+}
+
+wait_for_device() {
+    dev="$1"
+    remaining="$WAIT_SECS"
+    while [ ! -e "$dev" ] && [ "$remaining" -gt 0 ]; do
+        sleep 1
+        remaining=$((remaining - 1))
+    done
+    if [ ! -e "$dev" ]; then
+        echo "begoniar-wifi-modules: timed out waiting for $dev" >&2
+        exit 1
+    fi
+}
+
+case "$phase" in
+    pre)
+        if [ ! -d "$FIRMWARE_DIR" ]; then
+            echo "begoniar-wifi-modules: firmware directory missing: $FIRMWARE_DIR" >&2
+            exit 1
+        fi
+        if [ ! -e "$STPWMT_DEV" ]; then
+            load_module "wmt_drv"
+            wait_for_device "$STPWMT_DEV"
+        fi
+        ;;
+    post)
+        load_module "wmt_chrdev_wifi"
+        load_module "wlan_drv_gen4m"
+        ;;
+    *)
+        echo "Usage: begoniar-wifi-modules {pre|post}" >&2
+        exit 2
+        ;;
+esac

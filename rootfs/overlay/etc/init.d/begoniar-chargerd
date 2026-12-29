@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+description="Battery charge-limit hysteresis and thermal Prometheus metrics daemon"
+
+command="/usr/local/bin/chargerd"
+command_args="--listen ${CHARGERD_LISTEN:-127.0.0.1:9108} --interval-secs ${CHARGERD_INTERVAL_SECS:-30} --stop-capacity ${CHARGERD_STOP_CAPACITY:-80} --start-capacity ${CHARGERD_START_CAPACITY:-60} --max-temp-c ${CHARGERD_MAX_TEMP_C:-45} --resume-temp-c ${CHARGERD_RESUME_TEMP_C:-38}"
+command_background="yes"
+pidfile="/run/begoniar-chargerd.pid"
+output_log="/var/log/begoniar-chargerd.log"
+error_log="/var/log/begoniar-chargerd.log"
+
+depend() {
+    need net localmount
+    after begoniar-boot-ok
+}

@@ -1,0 +1,13 @@
+alpine-base
+openrc
+busybox-openrc
+ca-certificates
+e2fsprogs
+iproute2
+iptables-legacy
+openssh-server
+shadow
+tailscale
+tzdata
+util-linux
+wpa_supplicant

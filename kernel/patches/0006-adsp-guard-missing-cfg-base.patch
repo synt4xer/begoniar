@@ -1,0 +1,27 @@
+From: begoniar <dev@begoniar.local>
+Subject: [PATCH] adsp: skip init when adspreg.cfg is unmapped
+
+On stock MIUI V12.5.6.0.RGGIDXM DTB, adspreg.cfg is NULL when
+adsp_module_init() runs, causing adsp_power_on() -> adsp_sw_reset() to
+dereference NULL (ADSP_A_REBOOT = adspreg.cfg + 0x00) at ~1.39s.
+Disabling CONFIG_MTK_AUDIODSP_SUPPORT breaks MTK ASoC compilation, so
+guard adsp_module_init() directly instead.
+---
+ drivers/misc/mediatek/adsp/common/adsp_helper.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/drivers/misc/mediatek/adsp/common/adsp_helper.c b/drivers/misc/mediatek/adsp/common/adsp_helper.c
+index 0000000..0000000 100644
+--- a/drivers/misc/mediatek/adsp/common/adsp_helper.c
++++ b/drivers/misc/mediatek/adsp/common/adsp_helper.c
+@@ -810,6 +810,9 @@
+ static int __init adsp_module_init(void)
+ {
+ 	int ret = 0;
++
++	if (!adspreg.cfg)
++		return -ENODEV;
+ 
+ 	adsp_workqueue = create_workqueue("ADSP_WQ");
+ 	adsp_debugfs = debugfs_create_file("audiodsp", S_IFREG | 0644, NULL,
+ 					(void *)&adsp_device, &adsp_debug_ops);

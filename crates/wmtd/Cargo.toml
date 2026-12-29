@@ -1,0 +1,9 @@
+[package]
+name = "wmtd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "wmtd"
+path = "src/main.rs"

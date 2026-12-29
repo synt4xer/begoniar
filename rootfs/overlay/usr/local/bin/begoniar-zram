@@ -1,0 +1,87 @@
+#!/bin/sh
+set -eu
+
+# Configure zram swap device for memory headroom alongside container RAM limits.
+
+ACTION="${1:-start}"
+ZRAM_DEV="${ZRAM_DEV:-/dev/zram0}"
+ZRAM_SYSFS="${ZRAM_SYSFS:-/sys/block/zram0}"
+ZRAM_ALGO="${ZRAM_ALGO:-lz4}"
+ZRAM_PRIORITY="${ZRAM_PRIORITY:-100}"
+MEMINFO_PATH="${MEMINFO_PATH:-/proc/meminfo}"
+MKSWAP="${MKSWAP:-mkswap}"
+SWAPON="${SWAPON:-swapon}"
+SWAPOFF="${SWAPOFF:-swapoff}"
+SWAPS_PATH="${SWAPS_PATH:-/proc/swaps}"
+
+is_positive_int() {
+    case "$1" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    [ "$1" -gt 0 ]
+}
+
+compute_default_size() {
+    mem_kb=$(awk '/^MemTotal:/ { print $2; exit }' "$MEMINFO_PATH")
+    if ! is_positive_int "$mem_kb"; then
+        echo "begoniar-zram: invalid or missing MemTotal '$mem_kb' in $MEMINFO_PATH" >&2
+        exit 1
+    fi
+    # Use 50% of physical RAM for zram disksize (in bytes).
+    printf '%s\n' "$((mem_kb * 1024 / 2))"
+}
+
+case "$ACTION" in
+    start)
+        if [ ! -d "$ZRAM_SYSFS" ]; then
+            echo "begoniar-zram: missing sysfs directory $ZRAM_SYSFS" >&2
+            exit 1
+        fi
+        if [ -r "$SWAPS_PATH" ] && grep -q "^${ZRAM_DEV}[[:space:]]" "$SWAPS_PATH"; then
+            echo "begoniar-zram: $ZRAM_DEV already active"
+            exit 0
+        fi
+        size_bytes="${ZRAM_SIZE_BYTES:-$(compute_default_size)}"
+        if ! is_positive_int "$size_bytes"; then
+            echo "begoniar-zram: invalid size '$size_bytes'" >&2
+            exit 1
+        fi
+        case "$ZRAM_ALGO" in
+            ''|*[!a-zA-Z0-9_-]*)
+                echo "begoniar-zram: invalid compression algorithm '$ZRAM_ALGO'" >&2
+                exit 1
+                ;;
+        esac
+        cur_size=$(cat "$ZRAM_SYSFS/disksize" 2>/dev/null || echo 0)
+        if [ "$cur_size" = "0" ]; then
+            if [ -r "$ZRAM_SYSFS/comp_algorithm" ]; then
+                avail=$(tr -d '[]' < "$ZRAM_SYSFS/comp_algorithm")
+                case " $avail " in
+                    *" $ZRAM_ALGO "*) ;;
+                    *)
+                        echo "begoniar-zram: unsupported compression algorithm '$ZRAM_ALGO' (available: $avail)" >&2
+                        exit 1
+                        ;;
+                esac
+            fi
+            if [ -w "$ZRAM_SYSFS/comp_algorithm" ]; then
+                printf '%s\n' "$ZRAM_ALGO" > "$ZRAM_SYSFS/comp_algorithm"
+            fi
+            printf '%s\n' "$size_bytes" > "$ZRAM_SYSFS/disksize"
+        fi
+        "$MKSWAP" "$ZRAM_DEV" >/dev/null
+        "$SWAPON" -p "$ZRAM_PRIORITY" "$ZRAM_DEV"
+        ;;
+    stop)
+        if [ -r "$SWAPS_PATH" ] && grep -q "^${ZRAM_DEV}[[:space:]]" "$SWAPS_PATH"; then
+            "$SWAPOFF" "$ZRAM_DEV"
+        fi
+        if [ -w "$ZRAM_SYSFS/reset" ]; then
+            printf '1\n' > "$ZRAM_SYSFS/reset"
+        fi
+        ;;
+    *)
+        echo "usage: $0 {start|stop}" >&2
+        exit 2
+        ;;
+esac

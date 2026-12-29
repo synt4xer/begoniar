@@ -1,0 +1,32 @@
+From: begoniar <dev@begoniar.local>
+Subject: [PATCH] mtk_cpuidle: guard NULL cpuidle_fp_va when ram_console is unavailable
+
+When ram_console fails to ioremap, aee_rr_rec_mtk_cpuidle_footprint_va()
+returns NULL. cpuidle_fp_init() warns but leaves cpuidle_fp_va NULL, and
+then all 8 CPUs dereference cpuidle_fp_va[cpu] (0x00..0x1c) at ~10.25s.
+Guard both cpuidle_fp() and cpuidle_fp_reset() against NULL.
+---
+ drivers/misc/mediatek/base/power/cpuidle_v3/mtk_cpuidle.c | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/misc/mediatek/base/power/cpuidle_v3/mtk_cpuidle.c b/drivers/misc/mediatek/base/power/cpuidle_v3/mtk_cpuidle.c
+index 0000000..0000000 100644
+--- a/drivers/misc/mediatek/base/power/cpuidle_v3/mtk_cpuidle.c
++++ b/drivers/misc/mediatek/base/power/cpuidle_v3/mtk_cpuidle.c
+@@ -233,12 +233,14 @@ static void cpuidle_fp_init(void)
+ 
+ static inline void cpuidle_fp(int cpu, int checkpoint)
+ {
+-	cpuidle_fp_va[cpu] |= (1 << checkpoint);
++	if (cpuidle_fp_va)
++		cpuidle_fp_va[cpu] |= (1 << checkpoint);
+ }
+ 
+ static inline void cpuidle_fp_reset(int cpu)
+ {
+-	cpuidle_fp_va[cpu] = 0;
++	if (cpuidle_fp_va)
++		cpuidle_fp_va[cpu] = 0;
+ }
+ 
+ #else

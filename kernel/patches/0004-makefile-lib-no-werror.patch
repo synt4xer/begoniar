@@ -1,0 +1,27 @@
+From: begoniar <dev@begoniar.local>
+Subject: [PATCH] scripts/Makefile.lib: allow NO_WERROR=1 to override subdir -Werror
+
+MediaTek 4.14 vendor Makefiles unconditionally append subdir-ccflags-y += -Werror,
+which causes GCC 12 to fail on dozens of harmless vendor warnings (array-compare,
+misleading-indentation, address, stringop-overread, duplicate-decl-specifier).
+Allow opting out cleanly with NO_WERROR=1 without editing vendor driver sources.
+---
+ scripts/Makefile.lib | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/scripts/Makefile.lib b/scripts/Makefile.lib
+index 0000000..0000000 100644
+--- a/scripts/Makefile.lib
++++ b/scripts/Makefile.lib
+@@ -105,6 +105,9 @@
+ orig_c_flags   = $(KBUILD_CPPFLAGS) $(KBUILD_CFLAGS) $(KBUILD_SUBDIR_CCFLAGS) \
+                  $(ccflags-y) $(CFLAGS_$(basetarget).o)
+ _c_flags       = $(filter-out $(CFLAGS_REMOVE_$(basetarget).o), $(orig_c_flags))
++ifneq ($(NO_WERROR),)
++_c_flags       += -Wno-error
++endif
+ orig_a_flags   = $(KBUILD_CPPFLAGS) $(KBUILD_AFLAGS) $(KBUILD_SUBDIR_ASFLAGS) \
+                  $(asflags-y) $(AFLAGS_$(basetarget).o)
+ _a_flags       = $(filter-out $(AFLAGS_REMOVE_$(basetarget).o), $(orig_a_flags))
+-- 
+2.39.0

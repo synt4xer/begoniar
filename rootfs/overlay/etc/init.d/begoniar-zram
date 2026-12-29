@@ -1,0 +1,19 @@
+#!/sbin/openrc-run
+description="Enable zram swap device for begoniar memory headroom"
+
+depend() {
+    need localmount
+    before swap
+}
+
+start() {
+    ebegin "Configuring zram swap"
+    /usr/local/bin/begoniar-zram start
+    eend $?
+}
+
+stop() {
+    ebegin "Disabling zram swap"
+    /usr/local/bin/begoniar-zram stop
+    eend $?
+}

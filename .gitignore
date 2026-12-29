@@ -1,0 +1,50 @@
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.age
+!*.age.pub
+
+# Proprietary artifacts and raw reverse-engineering captures
+# Never commit firmware blobs, partition dumps, raw strace logs, NVRAM/MAC data, or stock boot.img.
+*.img
+*.bin
+*.fw
+*.dump
+*.raw
+*.fdt
+*.dtb
+dumps/
+backups/
+firmware-local/
+nvram*
+nvdata*
+persist*
+vendor*
+raw-strace/
+*.strace
+strace.*
+dmesg*
+logcat*
+config.gz
+
+# Build outputs
+result
+result-*
+.direnv/
+target/
+out/
+
+# OS and editor metadata
+.DS_Store
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Markdown docs (keep README.md only)
+*.md
+!README.md
+!**/README.md

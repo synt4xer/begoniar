@@ -1,0 +1,43 @@
+From: begoniar <dev@begoniar.local>
+Subject: [PATCH] ram_console: guard ram_console_buffer before using RR_LINUX_PA
+
+RR_BASE_PA() dereferences ram_console_buffer->off_linux even when only
+ram_console_buffer_pa is checked. When ram_console ioremap fails on boot,
+ram_console_buffer is NULL while ram_console_buffer_pa is non-NULL,
+causing a NULL dereference at offset 0x2c in
+aee_rr_rec_mtk_cpuidle_footprint_pa() (and the two sibling helpers).
+---
+ drivers/misc/mediatek/ram_console/mtk_ram_console.c | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/misc/mediatek/ram_console/mtk_ram_console.c b/drivers/misc/mediatek/ram_console/mtk_ram_console.c
+index 0000000..0000000 100644
+--- a/drivers/misc/mediatek/ram_console/mtk_ram_console.c
++++ b/drivers/misc/mediatek/ram_console/mtk_ram_console.c
+@@ -1186,15 +1186,15 @@ unsigned long *aee_rr_rec_mtk_cpuidle_footprint_va(void)
+ 
+ unsigned long *aee_rr_rec_fiq_cache_step_pa(void)
+ {
+-	if (ram_console_buffer_pa)
++	if (ram_console_buffer_pa && ram_console_buffer)
+ 		return (unsigned long *)&RR_LINUX_PA->fiq_cache_step;
+ 	else
+ 		return NULL;
+ }
+ 
+ unsigned long *aee_rr_rec_mtk_cpuidle_footprint_pa(void)
+ {
+-	if (ram_console_buffer_pa)
++	if (ram_console_buffer_pa && ram_console_buffer)
+ 		return (unsigned long *)&RR_LINUX_PA->mtk_cpuidle_footprint;
+ 	else
+ 		return NULL;
+@@ -2297,7 +2297,7 @@ unsigned long *aee_rr_rec_gz_irq_va(void)
+ 
+ unsigned long *aee_rr_rec_gz_irq_pa(void)
+ {
+-	if (ram_console_buffer_pa)
++	if (ram_console_buffer_pa && ram_console_buffer)
+ 		return (unsigned long *)&RR_LINUX_PA->gz_irq;
+ 	else
+ 		return NULL;

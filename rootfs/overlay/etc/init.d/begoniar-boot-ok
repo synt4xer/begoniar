@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+description="Confirm healthy begoniar boot and reset A/B failure counter"
+
+depend() {
+    need net localmount
+    after sshd
+}
+
+start() {
+    ebegin "Confirming begoniar boot-ok state"
+    /usr/local/bin/begoniar-boot-ok
+    eend $?
+}

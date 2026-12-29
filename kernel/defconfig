@@ -1,0 +1,35 @@
+# begoniar kernel 4.14 defconfig fragment for Xiaomi Redmi Note 8 Pro (begonia / MT6785).
+# Apply on top of stock /proc/config.gz or LineageOS begonia defconfig.
+# Local kernel source changes must live solely in kernel/patches/.
+
+# Early userspace device tree for stage1 initrd.
+CONFIG_DEVTMPFS=y
+CONFIG_DEVTMPFS_MOUNT=y
+
+# USB CDC-NCM gadget (alongside existing CONFIG_USB_CONFIGFS_ACM=y).
+CONFIG_USB_CONFIGFS_NCM=y
+
+# Immutable A/B SquashFS system slots.
+CONFIG_SQUASHFS=y
+CONFIG_SQUASHFS_XZ=y
+CONFIG_SQUASHFS_ZLIB=y
+
+# Container / Podman namespaces, cgroups, networking, and IPC.
+CONFIG_NAMESPACES=y
+CONFIG_UTS_NS=y
+CONFIG_IPC_NS=y
+CONFIG_USER_NS=y
+CONFIG_PID_NS=y
+CONFIG_NET_NS=y
+CONFIG_SYSVIPC=y
+CONFIG_POSIX_MQUEUE=y
+CONFIG_CGROUP_DEVICE=y
+CONFIG_CGROUP_PIDS=y
+CONFIG_BLK_CGROUP=y
+CONFIG_VETH=y
+
+# Container / firewall netfilter matching.
+CONFIG_NETFILTER_XT_MATCH_ADDRTYPE=y
+
+# Pure 64-bit Alpine userspace: avoid requiring an ARM32 cross-compiler for compat vDSO.
+# CONFIG_COMPAT_VDSO is not set

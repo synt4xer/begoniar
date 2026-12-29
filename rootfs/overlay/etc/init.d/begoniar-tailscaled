@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+description="Run Tailscale daemon (Standard Tailnet Node) over /dev/net/tun"
+
+command="/usr/local/bin/begoniar-tailscaled"
+command_background=true
+pidfile="/run/begoniar-tailscaled.pid"
+output_log="/var/log/begoniar-tailscaled.log"
+error_log="/var/log/begoniar-tailscaled.log"
+
+depend() {
+    need localmount net begoniar-firewall
+    after begoniar-wmtd begoniar-boot-ok
+}

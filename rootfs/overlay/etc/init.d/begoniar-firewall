@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+description="Apply begoniar default-deny firewall rules on wlan0"
+
+depend() {
+    need localmount
+    before networking sshd begoniar-wmtd
+}
+
+start() {
+    ebegin "Applying begoniar iptables firewall"
+    /usr/local/bin/begoniar-firewall
+    eend $?
+}

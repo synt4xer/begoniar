@@ -1,0 +1,9 @@
+[package]
+name = "chargerd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "chargerd"
+path = "src/main.rs"

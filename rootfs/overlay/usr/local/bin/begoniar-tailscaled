@@ -1,0 +1,25 @@
+#!/bin/sh
+set -eu
+
+# Launch tailscaled as a Standard Tailnet Node over kernel /dev/net/tun.
+# State is persisted on /data (userdata) outside the immutable SquashFS slot.
+
+TAILSCALED_BIN="${TAILSCALED_BIN:-tailscaled}"
+TUN_DEV="${TUN_DEV:-/dev/net/tun}"
+STATE_DIR="${STATE_DIR:-/data/tailscale}"
+STATE_FILE="${STATE_FILE:-$STATE_DIR/tailscaled.state}"
+SOCKET_PATH="${SOCKET_PATH:-/run/tailscale/tailscaled.sock}"
+TUN_NAME="${TUN_NAME:-tailscale0}"
+
+if [ ! -e "$TUN_DEV" ]; then
+    echo "begoniar-tailscaled: missing tunnel device $TUN_DEV" >&2
+    exit 1
+fi
+
+mkdir -p "$STATE_DIR" "$(dirname "$SOCKET_PATH")"
+chmod 0700 "$STATE_DIR"
+
+exec "$TAILSCALED_BIN" \
+    --state="$STATE_FILE" \
+    --socket="$SOCKET_PATH" \
+    --tun="$TUN_NAME"
