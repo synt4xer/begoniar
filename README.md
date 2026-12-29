@@ -1,6 +1,20 @@
 # begoniar
 
-begoniar is an immutable A/B Alpine Linux OS (`musl` + OpenRC) for a headless Xiaomi Redmi Note 8 Pro (`begonia`, MediaTek Helio G90T / MT6785) on Xiaomi's downstream kernel `4.14`. Builds run in `linux/arm64` containers on Apple Silicon (`arm64`) using OrbStack.
+begoniar is an immutable A/B Alpine Linux OS (`musl` + OpenRC) for a headless Xiaomi Redmi Note 8 Pro (`begonia`, MediaTek Helio G90T / MT6785) on Xiaomi's downstream kernel `4.14`.
+
+## What works
+
+Verified in container builds, automated checks, and QEMU `aarch64` integration tests:
+
+- Static `aarch64-unknown-linux-musl` `stage1` release build and initrd packing (`out/initrd.cpio.gz`).
+- Read-only `xz`-compressed Alpine SquashFS rootfs image (`out/slot.sqsh`).
+- Android `boot.img` packing and header validation via `crates/bootimg`.
+- Repository checks via `scripts/check.sh`.
+- QEMU `aarch64` `stage1` tests: fresh slot A boot (`slot-a-fresh`), pending slot B boot (`slot-b-pending`), auto-rollback after 3 failed boots (`rollback-to-a`), Vol-Up alternate slot override (`vol-up-override`), and Vol-Down USB Rescue Mode (`vol-down-rescue`).
+
+Not yet verified on physical `begonia` hardware:
+
+- Physical boot, USB gadget (`usb0`), runtime WiFi bring-up via `wmtd`, `chargerd` charge-limit control (`input_suspend`), and Tailscale + `iptables-legacy` firewall soak tests.
 
 ## Architecture
 
@@ -25,7 +39,7 @@ begoniar is an immutable A/B Alpine Linux OS (`musl` + OpenRC) for a headless Xi
 
 ## Build and verify
 
-Build the container image (requires Docker or OrbStack on `linux/arm64`):
+Build the container image (requires Docker on `linux/arm64`):
 
 ```sh
 docker build --platform linux/arm64 -f Containerfile -t begoniar-builder:local .
