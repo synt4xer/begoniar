@@ -48,3 +48,4 @@ out/
 *.md
 !README.md
 !**/README.md
+/docs/re/
