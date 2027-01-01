@@ -4,6 +4,7 @@ busybox-openrc
 ca-certificates
 e2fsprogs
 iproute2
+iptables
 iptables-legacy
 openssh-server
 shadow
