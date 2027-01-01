@@ -117,10 +117,12 @@ docker export "$CID" | docker run --rm -i --platform linux/arm64 \
         # Remove /.dockerenv leaked by docker export so OpenRC does not detect
         # rc_sys=DOCKER and skip sysinit/boot services (including cgroups).
         rm -f /tmp/rootfs/.dockerenv
+        # Kernel 4.14 lacks BPF_PROG_TYPE_CGROUP_DEVICE (4.15+) for cgroup v2
+        # and returns ENOMEM on mkdir under the cgroup v1 cpu and schedtune controllers.
         # Enable parallel OpenRC boot and disable unused virtual terminals (headless).
         if [ -f /tmp/rootfs/etc/rc.conf ]; then
             sed -i 's/^rc_tty_number=.*/rc_tty_number=0/' /tmp/rootfs/etc/rc.conf
-            printf '\nrc_parallel=\"YES\"\n' >> /tmp/rootfs/etc/rc.conf
+            printf '\nrc_parallel=\"YES\"\nrc_cgroup_mode=\"legacy\"\nrc_cgroup_controllers=\"cpu schedtune\"\n' >> /tmp/rootfs/etc/rc.conf
         fi
         rm -f /tmp/rootfs/etc/resolv.conf
         ln -sf /run/resolv.conf /tmp/rootfs/etc/resolv.conf
