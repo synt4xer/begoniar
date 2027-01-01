@@ -2,7 +2,7 @@
 description="Confirm healthy begoniar boot and reset A/B failure counter"
 
 depend() {
-    need net localmount
+    need net localmount begoniar-firewall
     after sshd
 }
 

@@ -216,31 +216,63 @@ SSH_LOG="$SSH_LOG_7C" BEGONIAR_DATA_DIR="$DATA7C" BEGONIAR_BOOT_DEV="$BOOT7C" BE
 grep -q 'post-flash SHA256 mismatch' "$SSH_LOG_7C" || fail "deploy.sh did not perform post-flash SHA256 readback verification"
 pass "deploy.sh verifies post-flash boot.img SHA256 readback"
 
-# --- Test 8: begoniar-firewall enforces wlan0 default-deny (IPv4 + IPv6) and trusted-only services ---
+# --- Test 8: begoniar-firewall enforces atomic wlan0 default-deny (IPv4 + IPv6) and trusted-only services ---
 FIREWALL="rootfs/overlay/usr/local/bin/begoniar-firewall"
-IPT_LOG="$TMP_ROOT/iptables.log"
-IP6T_LOG="$TMP_ROOT/ip6tables.log"
-cat > "$FAKE_BIN/iptables" <<EOF
+IPT_LOG="$TMP_ROOT/iptables-restore.log"
+IP6T_LOG="$TMP_ROOT/ip6tables-restore.log"
+IPT_CALLS="$TMP_ROOT/iptables-restore.calls"
+cat > "$FAKE_BIN/iptables-legacy-restore" <<EOF
 #!/bin/sh
-printf '%s\n' "\$*" >> "$IPT_LOG"
+printf 'v4:%s\n' "\$*" >> "$IPT_CALLS"
+if [ "\${1:-}" = "--test" ]; then
+    cat >/dev/null
+    exit "\${IPT_TEST_RC:-0}"
+fi
+cat >> "$IPT_LOG"
 EOF
-cat > "$FAKE_BIN/ip6tables" <<EOF
+cat > "$FAKE_BIN/ip6tables-legacy-restore" <<EOF
 #!/bin/sh
-printf '%s\n' "\$*" >> "$IP6T_LOG"
+printf 'v6:%s\n' "\$*" >> "$IPT_CALLS"
+if [ "\${1:-}" = "--test" ]; then
+    cat >/dev/null
+    exit "\${IP6T_TEST_RC:-0}"
+fi
+cat >> "$IP6T_LOG"
 EOF
-chmod +x "$FAKE_BIN/iptables" "$FAKE_BIN/ip6tables"
+chmod +x "$FAKE_BIN/iptables-legacy-restore" "$FAKE_BIN/ip6tables-legacy-restore"
 
-IPTABLES="$FAKE_BIN/iptables" IP6TABLES="$FAKE_BIN/ip6tables" sh "$FIREWALL"
+# Verify failing --test aborts BEFORE committing rules.
+if IPTABLES_RESTORE="$FAKE_BIN/iptables-legacy-restore" IP6TABLES_RESTORE="$FAKE_BIN/ip6tables-legacy-restore" \
+    IPT_TEST_RC=1 sh "$FIREWALL" >/dev/null 2>&1; then
+    fail "firewall succeeded despite --test failure"
+fi
+[ ! -s "$IPT_LOG" ] || fail "firewall committed rules despite --test failure"
+
+# Verify invalid interface / port rejected.
+if IPTABLES_RESTORE="$FAKE_BIN/iptables-legacy-restore" IP6TABLES_RESTORE="$FAKE_BIN/ip6tables-legacy-restore" \
+    WAN_IF="wlan0;id" sh "$FIREWALL" >/dev/null 2>&1; then
+    fail "firewall accepted unsafe WAN_IF"
+fi
+if IPTABLES_RESTORE="$FAKE_BIN/iptables-legacy-restore" IP6TABLES_RESTORE="$FAKE_BIN/ip6tables-legacy-restore" \
+    ALLOWED_TCP_PORTS="22;id" sh "$FIREWALL" >/dev/null 2>&1; then
+    fail "firewall accepted unsafe ALLOWED_TCP_PORTS"
+fi
+
+: > "$IPT_CALLS"
+IPTABLES_RESTORE="$FAKE_BIN/iptables-legacy-restore" IP6TABLES_RESTORE="$FAKE_BIN/ip6tables-legacy-restore" sh "$FIREWALL"
+grep -qx 'v4:--test' "$IPT_CALLS" || fail "firewall did not run iptables-legacy-restore --test"
+grep -qx 'v6:--test' "$IPT_CALLS" || fail "firewall did not run ip6tables-legacy-restore --test"
 for pair in "$IPT_LOG:icmp" "$IP6T_LOG:icmpv6"; do
     log="${pair%%:*}"
     icmp_proto="${pair#*:}"
-    grep -qx '\-P INPUT DROP' "$log" || fail "firewall ($icmp_proto) did not set INPUT DROP"
-    grep -qx '\-P OUTPUT ACCEPT' "$log" || fail "firewall ($icmp_proto) did not keep OUTPUT ACCEPT"
-    grep -qx '\-A INPUT -i lo -j ACCEPT' "$log" || fail "firewall ($icmp_proto) did not allow loopback"
-    grep -qx '\-A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT' "$log" || fail "firewall ($icmp_proto) did not allow established/related"
+    grep -qx '\*filter' "$log" || fail "firewall ($icmp_proto) missing *filter table header"
+    grep -qx ':INPUT DROP \[0:0\]' "$log" || fail "firewall ($icmp_proto) did not set INPUT DROP"
+    grep -qx ':OUTPUT ACCEPT \[0:0\]' "$log" || fail "firewall ($icmp_proto) did not keep OUTPUT ACCEPT"
+    grep -qx -- '-A INPUT -i lo -j ACCEPT' "$log" || fail "firewall ($icmp_proto) did not allow loopback"
+    grep -qx -- '-A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT' "$log" || fail "firewall ($icmp_proto) did not allow established/related"
     for iface in tailscale0 usb0; do
-        grep -qx "\-A INPUT -i $iface -p $icmp_proto -j ACCEPT" "$log" || fail "firewall missing $iface $icmp_proto allow"
-        grep -qx "\-A INPUT -i $iface -p tcp --dport 22 -j ACCEPT" "$log" || fail "firewall ($icmp_proto) missing $iface:22 allow"
+        grep -qx -- "-A INPUT -i $iface -p $icmp_proto -j ACCEPT" "$log" || fail "firewall missing $iface $icmp_proto allow"
+        grep -qx -- "-A INPUT -i $iface -p tcp --dport 22 -j ACCEPT" "$log" || fail "firewall ($icmp_proto) missing $iface:22 allow"
     done
     if grep -q -- 'podman+' "$log"; then
         fail "firewall ($icmp_proto) unexpectedly referenced podman+"
@@ -259,9 +291,11 @@ for pair in "$IPT_LOG:icmp" "$IP6T_LOG:icmpv6"; do
             fail "firewall ($icmp_proto) unexpectedly allowed inbound on wlan0"
         fi
     fi
-    grep -qx '\-A INPUT -i wlan0 -j DROP' "$log" || fail "firewall ($icmp_proto) missing explicit wlan0 DROP"
+    grep -qx -- '-A INPUT -i wlan0 -j DROP' "$log" || fail "firewall ($icmp_proto) missing explicit wlan0 DROP"
+    grep -qx 'COMMIT' "$log" || fail "firewall ($icmp_proto) missing COMMIT"
 done
-pass "begoniar-firewall enforces wlan0 default-deny (IPv4+IPv6), IPv4 DHCP renewal, and trusted-only ports"
+grep -q 'need .*begoniar-firewall' rootfs/overlay/etc/init.d/begoniar-boot-ok || fail "begoniar-boot-ok does not depend on begoniar-firewall"
+pass "begoniar-firewall enforces atomic wlan0 default-deny (IPv4+IPv6), IPv4 DHCP renewal, trusted-only ports, and boot-ok dependency"
 
 # --- Test 9: begoniar-wifi-modules enforces load order and firmware check ---
 WIFI_MODS="rootfs/overlay/usr/local/bin/begoniar-wifi-modules"

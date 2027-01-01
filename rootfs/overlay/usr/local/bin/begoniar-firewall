@@ -5,42 +5,78 @@ set -eu
 # Expose OS services strictly on tailscale0 and usb0.
 # Outbound internet access remains unrestricted.
 
-IPTABLES="${IPTABLES:-iptables-legacy}"
-IP6TABLES="${IP6TABLES:-ip6tables-legacy}"
+IPTABLES_RESTORE="${IPTABLES_RESTORE:-iptables-legacy-restore}"
+IP6TABLES_RESTORE="${IP6TABLES_RESTORE:-ip6tables-legacy-restore}"
 WAN_IF="${WAN_IF:-wlan0}"
 TRUSTED_IFS="${TRUSTED_IFS:-tailscale0 usb0}"
 ALLOWED_TCP_PORTS="${ALLOWED_TCP_PORTS:-22}"
 
-apply_rules() {
-    cmd="$1"
-    icmp_proto="$2"
+validate_iface() {
+    case "$1" in
+        ''|*[!a-zA-Z0-9._+-]*)
+            echo "begoniar-firewall: invalid interface name: $1" >&2
+            exit 1
+            ;;
+    esac
+}
 
-    # Flush INPUT and set default-deny before re-adding explicit allows.
-    "$cmd" -P INPUT DROP
-    "$cmd" -F INPUT
-    "$cmd" -P OUTPUT ACCEPT
+validate_port() {
+    case "$1" in
+        ''|*[!0-9]*)
+            echo "begoniar-firewall: invalid TCP port: $1" >&2
+            exit 1
+            ;;
+    esac
+}
+
+build_rules() {
+    icmp_proto="$1"
+
+    validate_iface "$WAN_IF"
+    for iface in $TRUSTED_IFS; do
+        validate_iface "$iface"
+    done
+    for port in $ALLOWED_TCP_PORTS; do
+        validate_port "$port"
+    done
+
+    printf '%s\n' '*filter'
+    printf '%s\n' ':INPUT DROP [0:0]'
+    printf '%s\n' ':FORWARD ACCEPT [0:0]'
+    printf '%s\n' ':OUTPUT ACCEPT [0:0]'
 
     # Allow loopback and established/related return traffic.
-    "$cmd" -A INPUT -i lo -j ACCEPT
-    "$cmd" -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+    printf '%s\n' '-A INPUT -i lo -j ACCEPT'
+    printf '%s\n' '-A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT'
 
     # Allow OS services and ICMP strictly on trusted interfaces.
     for iface in $TRUSTED_IFS; do
-        "$cmd" -A INPUT -i "$iface" -p "$icmp_proto" -j ACCEPT
+        printf '%s\n' "-A INPUT -i $iface -p $icmp_proto -j ACCEPT"
         for port in $ALLOWED_TCP_PORTS; do
-            "$cmd" -A INPUT -i "$iface" -p tcp --dport "$port" -j ACCEPT
+            printf '%s\n' "-A INPUT -i $iface -p tcp --dport $port -j ACCEPT"
         done
     done
 
     # udhcpc initiates DHCP via raw sockets (PF_PACKET), so conntrack may not
     # track unicast IPv4 DHCP lease renewal replies from port 67 to port 68.
     if [ "$icmp_proto" = "icmp" ]; then
-        "$cmd" -A INPUT -i "$WAN_IF" -p udp --sport 67 --dport 68 -j ACCEPT
+        printf '%s\n' "-A INPUT -i $WAN_IF -p udp --sport 67 --dport 68 -j ACCEPT"
     fi
 
     # Explicit default-deny rule on wlan0 for clarity in counters/audits.
-    "$cmd" -A INPUT -i "$WAN_IF" -j DROP
+    printf '%s\n' "-A INPUT -i $WAN_IF -j DROP"
+    printf '%s\n' 'COMMIT'
 }
 
-apply_rules "$IPTABLES" icmp
-apply_rules "$IP6TABLES" icmpv6
+apply_rules() {
+    cmd="$1"
+    icmp_proto="$2"
+
+    rules=$(build_rules "$icmp_proto")
+    # Validate syntax and xtables match availability before committing atomically.
+    printf '%s\n' "$rules" | "$cmd" --test
+    printf '%s\n' "$rules" | "$cmd"
+}
+
+apply_rules "$IPTABLES_RESTORE" icmp
+apply_rules "$IP6TABLES_RESTORE" icmpv6
