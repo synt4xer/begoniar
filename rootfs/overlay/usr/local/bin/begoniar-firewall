@@ -32,6 +32,12 @@ apply_rules() {
         done
     done
 
+    # udhcpc initiates DHCP via raw sockets (PF_PACKET), so conntrack may not
+    # track unicast IPv4 DHCP lease renewal replies from port 67 to port 68.
+    if [ "$icmp_proto" = "icmp" ]; then
+        "$cmd" -A INPUT -i "$WAN_IF" -p udp --sport 67 --dport 68 -j ACCEPT
+    fi
+
     # Explicit default-deny rule on wlan0 for clarity in counters/audits.
     "$cmd" -A INPUT -i "$WAN_IF" -j DROP
 }

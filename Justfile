@@ -2,7 +2,7 @@
 
 image_tag := "begoniar-builder:local"
 container_run := "docker run --rm --platform linux/arm64 -v \"$(pwd)\":/workspace -w /workspace " + image_tag
-begonia_cmdline := "bootopt=64S3,32N2,64N2 buildvariant=user console=tty0 console=ttyS0,921600n1 cgroup.memory=nosocket,nokmem"
+begonia_cmdline := "bootopt=64S3,32N2,64N2 buildvariant=user console=tty0 console=ttyS0,921600n1 cgroup.memory=nosocket,nokmem ramoops.mem_address=0x4d010000 ramoops.mem_size=0xe0000 ramoops.pmsg_size=0x10000 ramoops.console_size=0x40000 begoniar.userdata=/dev/block/by-name/userdata"
 
 # Build the pinned linux/arm64 builder container image.
 build-container:
@@ -31,13 +31,15 @@ build-rust: build-bootimg build-stage1
 build-initrd: build-stage1
     {{container_run}} sh scripts/build-initrd.sh target/aarch64-unknown-linux-musl/release/stage1 out/initrd.cpio.gz
 
-# Pack custom boot.img using a built kernel, stage1 initrd, and DTB (paths required).
-pack-bootimg kernel ramdisk dtb out="out/boot.img" cmdline=begonia_cmdline:
+# Pack custom recovery/boot.img using a built kernel, stage1 initrd, DTB, and recovery_dtbo.
+pack-bootimg kernel="out/Image.gz" ramdisk="out/initrd.cpio.gz" dtb="out/re-test/dtb" out="out/boot.img" cmdline=begonia_cmdline recovery_dtbo="out/re-test/recovery_dtbo" os_version="0x16000164":
     @mkdir -p "$(dirname "{{out}}")"
     {{container_run}} target/release/bootimg pack \
         --kernel "{{kernel}}" \
         --ramdisk "{{ramdisk}}" \
         --dtb "{{dtb}}" \
+        {{ if recovery_dtbo != "" { "--recovery-dtbo \"" + recovery_dtbo + "\"" } else { "" } }} \
+        {{ if os_version != "" { "--os-version \"" + os_version + "\"" } else { "" } }} \
         --cmdline "{{cmdline}}" \
         --sanitize-cmdline \
         --out "{{out}}"

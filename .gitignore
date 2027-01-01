@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+secrets/*.sops.env
 *.key
 *.pem
 *.age
@@ -48,4 +49,3 @@ out/
 *.md
 !README.md
 !**/README.md
-/docs/re/

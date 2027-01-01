@@ -1,0 +1,146 @@
+diff --git a/connectivity/wlan/core/gen4m/os/linux/hif/axi/axi.c b/connectivity/wlan/core/gen4m/os/linux/hif/axi/axi.c
+index 2f6564f..5858a7a 100644
+--- a/connectivity/wlan/core/gen4m/os/linux/hif/axi/axi.c
++++ b/connectivity/wlan/core/gen4m/os/linux/hif/axi/axi.c
+@@ -81,6 +81,8 @@
+ #include <linux/platform_device.h>
+ #include <linux/ioport.h>
+ #include <linux/interrupt.h>
++#include <linux/of_reserved_mem.h>
++#include <linux/dma-mapping.h>
+ #ifndef CONFIG_X86
+ #include <asm/memory.h>
+ #endif
+@@ -393,6 +395,13 @@ static void axiCsrIounmap(struct platform_device *pdev)
+ 
+ #if AXI_CFG_PREALLOC_MEMORY_BUFFER
+ 
++#define WIFI_RSV_MEM_FALLBACK_SIZE 0x300000
++
++static void *g_rsv_mem_va;
++static dma_addr_t g_rsv_mem_dma;
++static void *g_rsv_mem_va2;
++static dma_addr_t g_rsv_mem_dma2;
++
+ static bool axiAllocRsvMem(uint32_t u4Size, struct HIF_MEM *prMem,
+ 			   bool fgIsCached)
+ {
+@@ -400,7 +409,9 @@ static bool axiAllocRsvMem(uint32_t u4Size, struct HIF_MEM *prMem,
+ 	if (u4Size & 7)
+ 		u4Size += 8 - (u4Size & 7);
+ 	prMem->pa = grMem.pucRsvMemBase + grMem.u4Offset;
+-	if (fgIsCached)
++	if (g_rsv_mem_va)
++		prMem->va = (uint8_t *)g_rsv_mem_va + grMem.u4Offset;
++	else if (fgIsCached)
+ 		prMem->va = ioremap_cache(prMem->pa, u4Size);
+ 	else
+ 		prMem->va = ioremap_nocache(prMem->pa, u4Size);
+@@ -417,7 +428,73 @@ static void axiAllocHifMem(struct platform_device *pdev)
+ 	prChipInfo = ((struct mt66xx_hif_driver_data *)
+ 		mtk_axi_ids[0].driver_data)->chip_info;
+ 
+-	request_mem_region(gWifiRsvMemPhyBase, gWifiRsvMemSize, axi_name(pdev));
++	if (gWifiRsvMemPhyBase == 0 || gWifiRsvMemSize == 0) {
++		struct device_node *np = pdev->dev.of_node;
++		bool put_np = false;
++		int rc;
++
++		if (!np) {
++			np = of_find_compatible_node(NULL, NULL, "mediatek,wifi");
++			put_np = (np != NULL);
++		}
++		rc = np ? of_reserved_mem_device_init_by_idx(&pdev->dev, np, 0)
++			: -ENODEV;
++		if (put_np)
++			of_node_put(np);
++		if (rc == 0) {
++			/* 3 MiB shared-dma-pool cannot satisfy order-10 (4 MiB).
++			 * Allocate 2 MiB (order-9) + 1 MiB (order-8) and verify
++			 * they are contiguous in both PA and VA.
++			 */
++			g_rsv_mem_va = dma_alloc_coherent(&pdev->dev,
++				0x200000, &g_rsv_mem_dma, GFP_KERNEL);
++			if (g_rsv_mem_va) {
++				g_rsv_mem_va2 = dma_alloc_coherent(&pdev->dev,
++					0x100000, &g_rsv_mem_dma2, GFP_KERNEL);
++			}
++			if (g_rsv_mem_va && g_rsv_mem_va2 &&
++			    g_rsv_mem_dma2 == g_rsv_mem_dma + 0x200000 &&
++			    (uint8_t *)g_rsv_mem_va2 ==
++				(uint8_t *)g_rsv_mem_va + 0x200000) {
++				gWifiRsvMemPhyBase = (phys_addr_t)g_rsv_mem_dma;
++				gWifiRsvMemSize = WIFI_RSV_MEM_FALLBACK_SIZE;
++				DBGLOG(INIT, INFO,
++				       "reserved mem fallback: pa[%pa] va[%p] sz[0x%llx]\n",
++				       &gWifiRsvMemPhyBase, g_rsv_mem_va,
++				       gWifiRsvMemSize);
++			} else {
++				DBGLOG(INIT, ERROR,
++				       "reserved mem alloc failed: va1=%p pa1=%pad va2=%p pa2=%pad\n",
++				       g_rsv_mem_va, &g_rsv_mem_dma,
++				       g_rsv_mem_va2, &g_rsv_mem_dma2);
++				if (g_rsv_mem_va2) {
++					dma_free_coherent(&pdev->dev, 0x100000,
++						g_rsv_mem_va2, g_rsv_mem_dma2);
++					g_rsv_mem_va2 = NULL;
++					g_rsv_mem_dma2 = 0;
++				}
++				if (g_rsv_mem_va) {
++					dma_free_coherent(&pdev->dev, 0x200000,
++						g_rsv_mem_va, g_rsv_mem_dma);
++					g_rsv_mem_va = NULL;
++					g_rsv_mem_dma = 0;
++				}
++				of_reserved_mem_device_release(&pdev->dev);
++			}
++		} else {
++			DBGLOG(INIT, ERROR,
++			       "of_reserved_mem_device_init failed: %d\n", rc);
++		}
++	}
++
++	if (gWifiRsvMemPhyBase == 0 || gWifiRsvMemSize == 0) {
++		DBGLOG(INIT, ERROR,
++		       "gWifiRsvMemPhyBase is 0; aborting HIF mem alloc\n");
++		return;
++	}
++
++	if (!g_rsv_mem_va)
++		request_mem_region(gWifiRsvMemPhyBase, gWifiRsvMemSize, axi_name(pdev));
+ 
+ 	kalSetDrvEmiMpuProtection(gWifiRsvMemPhyBase, 0, gWifiRsvMemSize);
+ 
+@@ -475,6 +552,23 @@ static void axiFreeHifMem(struct platform_device *pdev)
+ {
+ 	uint32_t u4Idx;
+ 
++	if (g_rsv_mem_va) {
++		if (g_rsv_mem_va2) {
++			dma_free_coherent(&pdev->dev, 0x100000,
++					  g_rsv_mem_va2, g_rsv_mem_dma2);
++			g_rsv_mem_va2 = NULL;
++			g_rsv_mem_dma2 = 0;
++		}
++		dma_free_coherent(&pdev->dev, 0x200000,
++				  g_rsv_mem_va, g_rsv_mem_dma);
++		of_reserved_mem_device_release(&pdev->dev);
++		g_rsv_mem_va = NULL;
++		g_rsv_mem_dma = 0;
++		gWifiRsvMemPhyBase = 0;
++		gWifiRsvMemSize = 0;
++		return;
++	}
++
+ 	for (u4Idx = 0; u4Idx < NUM_OF_TX_RING; u4Idx++) {
+ 		if (grMem.rTxDesc[u4Idx].va)
+ 			iounmap(grMem.rTxDesc[u4Idx].va);
+@@ -561,6 +655,8 @@ static int mtk_axi_probe(IN struct platform_device *pdev)
+ 
+ #if AXI_CFG_PREALLOC_MEMORY_BUFFER
+ 	axiAllocHifMem(pdev);
++	if (gWifiRsvMemPhyBase == 0 || gWifiRsvMemSize == 0)
++		return -ENOMEM;
+ #endif
+ 
+ #if CFG_MTK_ANDROID_WMT

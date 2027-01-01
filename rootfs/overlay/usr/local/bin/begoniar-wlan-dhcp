@@ -1,0 +1,28 @@
+#!/bin/sh
+set -eu
+
+# Run BusyBox udhcpc in foreground for wlan0 DHCPv4 lease acquisition and renewal.
+
+UDHCPC_BIN="${UDHCPC_BIN:-/sbin/udhcpc}"
+UDHCPC_SCRIPT="${UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script}"
+WLAN_IFACE="${WLAN_IFACE:-wlan0}"
+SYS_NET_DIR="${SYS_NET_DIR:-/sys/class/net}"
+WAIT_SECS="${WAIT_SECS:-15}"
+
+if [ ! -x "$UDHCPC_SCRIPT" ]; then
+    echo "begoniar-wlan-dhcp: missing or non-executable script $UDHCPC_SCRIPT" >&2
+    exit 1
+fi
+
+remaining="$WAIT_SECS"
+while [ ! -d "$SYS_NET_DIR/$WLAN_IFACE" ] && [ "$remaining" -gt 0 ]; do
+    sleep 1
+    remaining=$((remaining - 1))
+done
+
+if [ ! -d "$SYS_NET_DIR/$WLAN_IFACE" ]; then
+    echo "begoniar-wlan-dhcp: timed out waiting for interface $WLAN_IFACE in $SYS_NET_DIR" >&2
+    exit 1
+fi
+
+exec "$UDHCPC_BIN" -i "$WLAN_IFACE" -s "$UDHCPC_SCRIPT" -f -R

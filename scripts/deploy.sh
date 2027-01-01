@@ -114,7 +114,7 @@ remote_state=$(ssh "$HOST" "
                 else if (v == \"\\\"a\\\"\" || v == \"\\\"b\\\"\") seen[\"pending\"] = substr(v, 2, 1)
                 else exit 1
             } else if (k == \"\\\"attempts\\\"\") {
-                if (\"attempts\" in seen || v !~ /^(0|[1-9][0-9]*)\$/) exit 1
+                if (\"attempts\" in seen || v !~ /^(0|[1-9][0-9]*)\$/ || (v + 0) > 255) exit 1
                 seen[\"attempts\"] = v
             } else {
                 exit 1
@@ -216,7 +216,15 @@ if [ -n "$BOOT_IMG_PATH" ]; then
                 fi
             "
             ssh "$HOST" "dd of='$BOOT_DEV' bs=4M conv=fsync" < "$BOOT_IMG_PATH"
-            echo "deploy: flashed new boot.img to $BOOT_DEV after verified recovery backup"
+            ssh "$HOST" "
+                set -eu
+                written_sha=\$(head -c '$boot_size' '$BOOT_DEV' | sha256sum | awk '{print \$1}')
+                if [ \"\$written_sha\" != '$local_boot_sha' ]; then
+                    echo \"deploy: post-flash SHA256 mismatch on $BOOT_DEV (expected $local_boot_sha, got \$written_sha)\" >&2
+                    exit 1
+                fi
+            "
+            echo "deploy: flashed and verified new boot.img on $BOOT_DEV after recovery backup"
             ;;
         *)
             echo "deploy: unexpected boot check result '$boot_action'" >&2

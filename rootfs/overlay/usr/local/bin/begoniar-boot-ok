@@ -67,6 +67,7 @@ END {
         } else if (k == "\"attempts\"") {
             if ("attempts" in seen) { print "ERR: duplicate attempts"; exit 1 }
             if (v !~ /^(0|[1-9][0-9]*)$/) { print "ERR: invalid attempts"; exit 1 }
+            if (length(v) > 3 || v + 0 > 255) { print "ERR: attempts out of u8 range"; exit 1 }
             seen["attempts"] = v
         } else {
             print "ERR: unknown key " k

@@ -1,12 +1,14 @@
 use stage1::boot_flow::{
-    key_override_from_events, parse_uevent_partname, BootConfig, INPUT_EVENT_SIZE,
+    eviocgkey_request, key_override_from_events, key_override_from_key_bits, parse_uevent_partname,
+    BootConfig, EVIOCGKEY_LEN, INPUT_EVENT_SIZE,
 };
 use stage1::boot_state::{
     decide_boot, write_boot_state_atomic, BootDecision, BootState, KeyOverride, Slot,
 };
 use stage1::{
     select_udc, shell_tty_path, usb_gadget_dirs, usb_gadget_links, usb_gadget_writes,
-    EARLY_MOUNTS, GADGET_ROOT, PERSISTENT_BIND_MOUNTS, USB0_CIDR, WRITABLE_TMPFS_MOUNTS,
+    DISPLAY_BLANK_WRITES, EARLY_MOUNTS, GADGET_ROOT, PERSISTENT_BIND_MOUNTS, USB0_CIDR,
+    WRITABLE_TMPFS_MOUNTS,
 };
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -20,9 +22,10 @@ use std::time::{Duration, Instant};
 const O_NONBLOCK: i32 = 0x800;
 
 fn log_msg(msg: &str) {
+    let line = format!("<6>stage1: {msg}\n");
     eprintln!("stage1: {msg}");
     if let Ok(mut kmsg) = OpenOptions::new().write(true).open("/dev/kmsg") {
-        let _ = writeln!(kmsg, "<6>stage1: {msg}");
+        let _ = kmsg.write_all(line.as_bytes());
     }
 }
 
@@ -31,6 +34,7 @@ fn main() {
 
     mount_early_filesystems();
     populate_dev_nodes();
+    blank_display();
 
     if let Err(e) = configure_usb_gadget() {
         log_msg(&format!("usb gadget setup skipped/failed: {e}"));
@@ -88,21 +92,62 @@ fn poll_volume_keys(input_dir: &str, window_ms: u64) -> KeyOverride {
     let deadline = Instant::now() + Duration::from_millis(window_ms);
     let mut files = open_input_event_files(input_dir);
     if files.is_empty() {
-        eprintln!("stage1: no input event devices under {input_dir}; waiting {window_ms}ms");
+        log_msg(&format!(
+            "no input event devices under {input_dir}; waiting {window_ms}ms"
+        ));
         thread::sleep(Duration::from_millis(window_ms));
         return KeyOverride::None;
     }
 
+    let names: Vec<String> = files.iter().map(|(n, _)| n.clone()).collect();
+    log_msg(&format!(
+        "polling volume keys on [{}] for {window_ms}ms",
+        names.join(",")
+    ));
+
+    let mut ioctl_err_logged = vec![false; files.len()];
+    let mut non_zero_logged = vec![false; files.len()];
     let mut override_found = KeyOverride::None;
     let mut buf = [0u8; INPUT_EVENT_SIZE * 16];
     while Instant::now() < deadline {
-        for f in &mut files {
+        for (idx, (name, f)) in files.iter_mut().enumerate() {
+            match poll_held_key_override(f) {
+                Ok((KeyOverride::UsbRescueMode, _)) => {
+                    log_msg(&format!("held Vol-Down detected on {name}"));
+                    return KeyOverride::UsbRescueMode;
+                }
+                Ok((KeyOverride::ForceAlternateSlot, _)) => {
+                    if override_found != KeyOverride::ForceAlternateSlot {
+                        log_msg(&format!("held Vol-Up detected on {name}"));
+                    }
+                    override_found = KeyOverride::ForceAlternateSlot;
+                }
+                Ok((KeyOverride::None, true)) => {
+                    if !non_zero_logged[idx] {
+                        log_msg(&format!("EVIOCGKEY non-zero bits on {name} (other key)"));
+                        non_zero_logged[idx] = true;
+                    }
+                }
+                Ok((KeyOverride::None, false)) => {}
+                Err(err) => {
+                    if !ioctl_err_logged[idx] {
+                        log_msg(&format!("EVIOCGKEY failed on {name}: {err}"));
+                        ioctl_err_logged[idx] = true;
+                    }
+                }
+            }
             match f.read(&mut buf) {
                 Ok(n) if n >= INPUT_EVENT_SIZE => {
                     let ev = key_override_from_events(&buf[..n]);
                     match ev {
-                        KeyOverride::UsbRescueMode => return KeyOverride::UsbRescueMode,
+                        KeyOverride::UsbRescueMode => {
+                            log_msg(&format!("event Vol-Down detected on {name}"));
+                            return KeyOverride::UsbRescueMode;
+                        }
                         KeyOverride::ForceAlternateSlot => {
+                            if override_found != KeyOverride::ForceAlternateSlot {
+                                log_msg(&format!("event Vol-Up detected on {name}"));
+                            }
                             override_found = KeyOverride::ForceAlternateSlot;
                         }
                         KeyOverride::None => {}
@@ -112,21 +157,42 @@ fn poll_volume_keys(input_dir: &str, window_ms: u64) -> KeyOverride {
             }
         }
         thread::sleep(Duration::from_millis(50));
-        if files.is_empty() {
-            files = open_input_event_files(input_dir);
-        }
     }
+    log_msg(&format!("poll_volume_keys done: {override_found:?}"));
     override_found
 }
 
-fn open_input_event_files(input_dir: &str) -> Vec<File> {
+#[cfg(target_os = "linux")]
+extern "C" {
+    fn ioctl(fd: i32, request: usize, ...) -> i32;
+}
+
+#[cfg(target_os = "linux")]
+fn poll_held_key_override(file: &File) -> Result<(KeyOverride, bool), String> {
+    use std::os::unix::io::AsRawFd;
+    let mut bits = [0u8; EVIOCGKEY_LEN];
+    let rc = unsafe { ioctl(file.as_raw_fd(), eviocgkey_request(bits.len()), bits.as_mut_ptr()) };
+    if rc >= 0 {
+        let non_zero = bits.iter().any(|&b| b != 0);
+        Ok((key_override_from_key_bits(&bits), non_zero))
+    } else {
+        Err(std::io::Error::last_os_error().to_string())
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn poll_held_key_override(_file: &File) -> Result<(KeyOverride, bool), String> {
+    Ok((KeyOverride::None, false))
+}
+
+fn open_input_event_files(input_dir: &str) -> Vec<(String, File)> {
     let Ok(entries) = fs::read_dir(input_dir) else {
         return Vec::new();
     };
     let mut files = Vec::new();
     for entry in entries.flatten() {
-        let name = entry.file_name();
-        if !name.to_string_lossy().starts_with("event") {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with("event") {
             continue;
         }
         if let Ok(f) = OpenOptions::new()
@@ -134,7 +200,7 @@ fn open_input_event_files(input_dir: &str) -> Vec<File> {
             .custom_flags(O_NONBLOCK)
             .open(entry.path())
         {
-            files.push(f);
+            files.push((name, f));
         }
     }
     files
@@ -195,7 +261,14 @@ fn mount_and_switch_root(cfg: &BootConfig, key_override: KeyOverride) -> Result<
 
     fs::create_dir_all(&cfg.userdata_mount)
         .map_err(|e| format!("mkdir {}: {e}", cfg.userdata_mount))?;
-    run_mount(&["-t", "ext4", "-o", "rw", &userdata_dev, &cfg.userdata_mount])?;
+    run_mount(&[
+        "-t",
+        "ext4",
+        "-o",
+        stage1::USERDATA_MOUNT_OPTS,
+        &userdata_dev,
+        &cfg.userdata_mount,
+    ])?;
     eprintln!("stage1: mounted userdata {userdata_dev} -> {}", cfg.userdata_mount);
 
     let state_path_str = cfg.boot_state_path();
@@ -212,13 +285,13 @@ fn mount_and_switch_root(cfg: &BootConfig, key_override: KeyOverride) -> Result<
         } => (slot, next_state, rolled_back, overridden),
     };
 
-    eprintln!(
-        "stage1: selected slot={} rolled_back={} overridden={} attempts={}",
+    log_msg(&format!(
+        "selected slot={} rolled_back={} overridden={} attempts={}",
         slot.as_str(),
         rolled_back,
         overridden,
         next_state.attempts
-    );
+    ));
 
     if next_state != state {
         write_boot_state_atomic(state_path, &next_state)
@@ -231,7 +304,7 @@ fn mount_and_switch_root(cfg: &BootConfig, key_override: KeyOverride) -> Result<
     }
 
     fs::create_dir_all(&cfg.newroot).map_err(|e| format!("mkdir {}: {e}", cfg.newroot))?;
-    run_mount(&["-t", "squashfs", "-o", "loop,ro", &sqsh_path, &cfg.newroot])?;
+    run_mount(&["-t", "squashfs", "-o", "loop,ro,noatime", &sqsh_path, &cfg.newroot])?;
     eprintln!("stage1: loop-mounted {sqsh_path} -> {} (ro)", cfg.newroot);
 
     if !cfg.skip_vendor {
@@ -244,7 +317,7 @@ fn mount_and_switch_root(cfg: &BootConfig, key_override: KeyOverride) -> Result<
                 eprintln!("stage1: target mountpoint absent in slot, skipping: {}", m.target);
                 continue;
             }
-            match run_mount(&["-o", "ro", &source, &m.target]) {
+            match run_mount(&["-o", "ro,noatime", &source, &m.target]) {
                 Ok(()) => eprintln!("stage1: mounted {source} -> {} (ro)", m.target),
                 Err(e) => eprintln!("stage1: WARN ro mount {} failed: {e}", m.name),
             }
@@ -272,14 +345,14 @@ fn mount_and_switch_root(cfg: &BootConfig, key_override: KeyOverride) -> Result<
 }
 
 fn mount_writable_overlays(newroot: &str, userdata_mount: &str) -> Result<(), String> {
-    for rel in WRITABLE_TMPFS_MOUNTS {
-        let target = format!("{newroot}{rel}");
+    for spec in WRITABLE_TMPFS_MOUNTS {
+        let target = format!("{newroot}{}", spec.target);
         if !Path::new(&target).exists() {
             eprintln!("stage1: tmpfs target absent in slot, skipping: {target}");
             continue;
         }
-        run_mount(&["-t", "tmpfs", "-o", "rw,nosuid,nodev", "tmpfs", &target])?;
-        eprintln!("stage1: mounted tmpfs -> {target} (rw)");
+        run_mount(&["-t", "tmpfs", "-o", spec.options, "tmpfs", &target])?;
+        eprintln!("stage1: mounted tmpfs -> {target} ({})", spec.options);
     }
 
     for bind in PERSISTENT_BIND_MOUNTS {
@@ -334,6 +407,18 @@ fn run_mount(args: &[&str]) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("mount {:?} exited with {status}", args))
+    }
+}
+
+fn blank_display() {
+    for (path, value) in DISPLAY_BLANK_WRITES {
+        if !Path::new(path).exists() {
+            continue;
+        }
+        match fs::write(path, value) {
+            Ok(()) => log_msg(&format!("display blanked via {path}")),
+            Err(e) => log_msg(&format!("display blank {path} failed: {e}")),
+        }
     }
 }
 

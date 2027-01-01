@@ -5,7 +5,7 @@ use std::thread;
 use std::time::Duration;
 
 use chargerd::metrics::render_prometheus;
-use chargerd::policy::{evaluate, ChargePolicy};
+use chargerd::policy::{evaluate, needs_suspend_reassert, ChargePolicy};
 use chargerd::sysfs::{read_battery_snapshot, read_thermal_zones, ChargeActuator, RealSysfs};
 
 struct Config {
@@ -45,6 +45,24 @@ fn parse_args() -> Result<Config, String> {
                 i += 1;
                 let v = args.get(i).ok_or("--start-capacity requires a value")?;
                 cfg.policy.start_capacity = v.parse().map_err(|_| format!("invalid start: {v}"))?;
+            }
+            "--stop-voltage-mv" => {
+                i += 1;
+                let v = args.get(i).ok_or("--stop-voltage-mv requires a value")?;
+                let mv: i64 = v.parse().map_err(|_| format!("invalid stop-voltage-mv: {v}"))?;
+                cfg.policy.stop_voltage_uv = mv.saturating_mul(1000);
+            }
+            "--start-voltage-mv" => {
+                i += 1;
+                let v = args.get(i).ok_or("--start-voltage-mv requires a value")?;
+                let mv: i64 = v.parse().map_err(|_| format!("invalid start-voltage-mv: {v}"))?;
+                cfg.policy.start_voltage_uv = mv.saturating_mul(1000);
+            }
+            "--safety-voltage-mv" => {
+                i += 1;
+                let v = args.get(i).ok_or("--safety-voltage-mv requires a value")?;
+                let mv: i64 = v.parse().map_err(|_| format!("invalid safety-voltage-mv: {v}"))?;
+                cfg.policy.safety_voltage_uv = mv.saturating_mul(1000);
             }
             "--max-temp-c" => {
                 i += 1;
@@ -120,25 +138,49 @@ fn main() {
     });
 
     eprintln!(
-        "chargerd: listening on {listen} (stop={}%, start={}%, max_temp={}mC, interval={}s, dry_run={})",
+        "chargerd: listening on {listen} (stop={}%, start={}%, fallback_stop={:.3}V, fallback_start={:.3}V, safety_max={:.3}V, max_temp={}mC, interval={}s, dry_run={})",
         cfg.policy.stop_capacity,
         cfg.policy.start_capacity,
+        cfg.policy.stop_voltage_uv as f64 / 1_000_000.0,
+        cfg.policy.start_voltage_uv as f64 / 1_000_000.0,
+        cfg.policy.safety_voltage_uv as f64 / 1_000_000.0,
         cfg.policy.max_battery_temp_mc,
         cfg.interval_secs,
         cfg.dry_run
     );
 
     let mut sysfs = RealSysfs;
+    let mut capacity_invalid_logged = false;
     loop {
         match read_battery_snapshot(&sysfs) {
             Ok(snapshot) => {
+                if snapshot.capacity.is_none() && !capacity_invalid_logged {
+                    eprintln!(
+                        "chargerd: warning: battery capacity unavailable (voltage={:.3}V temp={}mC); using voltage hysteresis fallback (stop={:.3}V, start={:.3}V) and thermal protection",
+                        snapshot.voltage_uv as f64 / 1_000_000.0,
+                        snapshot.temp_mc(),
+                        cfg.policy.stop_voltage_uv as f64 / 1_000_000.0,
+                        cfg.policy.start_voltage_uv as f64 / 1_000_000.0,
+                    );
+                    capacity_invalid_logged = true;
+                } else if let Some(cap) = snapshot.capacity {
+                    if capacity_invalid_logged {
+                        eprintln!("chargerd: battery capacity recovered: {cap}%");
+                        capacity_invalid_logged = false;
+                    }
+                }
+
                 let zones = read_thermal_zones(&sysfs).unwrap_or_default();
                 let decision = evaluate(&cfg.policy, &snapshot, snapshot.input_suspended);
 
                 if decision.suspend_input != snapshot.input_suspended {
+                    let cap_label = snapshot
+                        .capacity
+                        .map(|c| format!("{c}%"))
+                        .unwrap_or_else(|| "n/a".to_string());
                     eprintln!(
-                        "chargerd: capacity={}% temp={}mC suspend {} -> {} ({})",
-                        snapshot.capacity,
+                        "chargerd: capacity={} temp={}mC suspend {} -> {} ({})",
+                        cap_label,
                         snapshot.temp_mc(),
                         snapshot.input_suspended,
                         decision.suspend_input,
@@ -147,6 +189,16 @@ fn main() {
                     if !cfg.dry_run {
                         if let Err(e) = sysfs.set_input_suspend(decision.suspend_input) {
                             eprintln!("chargerd: failed to set input_suspend: {e}");
+                        }
+                    }
+                } else if needs_suspend_reassert(&decision, &snapshot) {
+                    eprintln!(
+                        "chargerd: warning: input_suspend=1 but current_now={}uA indicates active charging; re-asserting input_suspend (0 -> 1)",
+                        snapshot.current_ua
+                    );
+                    if !cfg.dry_run {
+                        if let Err(e) = sysfs.reassert_input_suspend() {
+                            eprintln!("chargerd: failed to re-assert input_suspend: {e}");
                         }
                     }
                 }

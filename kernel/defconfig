@@ -9,10 +9,30 @@ CONFIG_DEVTMPFS_MOUNT=y
 # USB CDC-NCM gadget (alongside existing CONFIG_USB_CONFIGFS_ACM=y).
 CONFIG_USB_CONFIGFS_NCM=y
 
-# Immutable A/B SquashFS system slots.
+# Immutable A/B SquashFS system slots (LZ4 primary for fast boot + per-CPU parallel decomp;
+# keep XZ/ZLIB enabled so older slots remain bootable during A/B rollback).
 CONFIG_SQUASHFS=y
+CONFIG_SQUASHFS_DECOMP_SINGLE=n
+CONFIG_SQUASHFS_DECOMP_MULTI_PERCPU=y
+CONFIG_SQUASHFS_LZ4=y
 CONFIG_SQUASHFS_XZ=y
 CONFIG_SQUASHFS_ZLIB=y
+
+# UFS flash I/O scheduler: avoid spinning-disk CFQ overhead.
+CONFIG_DEFAULT_CFQ=n
+CONFIG_DEFAULT_NOOP=y
+CONFIG_DEFAULT_IOSCHED="noop"
+
+# Low-latency WiFi/Tailscale TCP stack: BBR congestion control + FQ pacing.
+CONFIG_TCP_CONG_BBR=y
+CONFIG_DEFAULT_BIC=n
+CONFIG_DEFAULT_BBR=y
+CONFIG_DEFAULT_TCP_CONG="bbr"
+CONFIG_NET_SCH_FQ=y
+CONFIG_NET_SCH_FQ_CODEL=y
+CONFIG_NET_SCH_DEFAULT=y
+CONFIG_DEFAULT_FQ=y
+CONFIG_DEFAULT_NET_SCH="fq"
 
 # Container / Podman namespaces, cgroups, networking, and IPC.
 CONFIG_NAMESPACES=y

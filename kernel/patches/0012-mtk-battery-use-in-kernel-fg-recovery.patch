@@ -1,0 +1,29 @@
+Always use the built-in in-kernel GM3 recovery fuel gauge path.
+
+On Alpine Linux (begoniar), Android's userspace fuelgauged daemon is
+absent. Previously, begoniar only reported live battery capacity (%)
+when booted from the recovery partition because is_recovery_mode() only
+returned true for RECOVERY_BOOT, which enabled battery_recovery_init()
+and wakeup_fg_algo_recovery(). When booted normally from the boot
+partition, the kernel waited indefinitely for fuelgauged, leaving
+UI_SOC=65535 and battery/capacity=-1.
+
+is_recovery_mode() has no callers outside mtk_battery.c. Return true
+whenever the fuel gauge is not disabled so battery_recovery_init() runs
+on both normal and recovery boots without keeping debug logging enabled
+outside RECOVERY_BOOT.
+
+--- a/drivers/power/supply/mediatek/battery/mtk_battery.c
++++ b/drivers/power/supply/mediatek/battery/mtk_battery.c
+@@ -283,10 +283,9 @@ bool is_recovery_mode(void)
+ 	if (boot_mode == RECOVERY_BOOT) {
+ 		gm.log_level = BMLOG_DEBUG_LEVEL;
+ 		fg_cust_data.daemon_log_level = BMLOG_DEBUG_LEVEL;
+-		return true;
+ 	}
+ 
+-	return false;
++	return true;
+ }
+ 
+ bool is_fg_disabled(void)

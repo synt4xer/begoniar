@@ -1,0 +1,33 @@
+#!/bin/sh
+set -eu
+
+# Apply kernel sysctl tuning and flash-friendly UFS block queue settings.
+# Tolerates missing sysctls gracefully if booted on an older rollback kernel.
+
+SYSCTL_CONF="${BEGONIAR_SYSCTL_CONF:-/etc/sysctl.d/99-begoniar.conf}"
+SYSCTL_BIN="${SYSCTL_BIN:-sysctl}"
+SYS_BLOCK_DIR="${BEGONIAR_SYS_BLOCK_DIR:-/sys/block}"
+
+if [ -r "$SYSCTL_CONF" ] && command -v "$SYSCTL_BIN" >/dev/null 2>&1; then
+    while IFS= read -r line; do
+        case "$line" in
+            ''|'#'*) continue ;;
+        esac
+        key=$(printf '%s' "$line" | awk -F= '{gsub(/^[[:space:]]+|[[:space:]]+$/, "", $1); print $1}')
+        val=$(printf '%s' "$line" | awk -F= '{sub(/^[^=]*=/, ""); gsub(/^[[:space:]]+|[[:space:]]+$/, ""); print}')
+        [ -n "$key" ] || continue
+        "$SYSCTL_BIN" -w "${key}=${val}" >/dev/null 2>&1 || true
+    done < "$SYSCTL_CONF"
+fi
+
+# Switch UFS/flash block devices from spinning-disk CFQ to noop and bump sequential read-ahead.
+for blk in sda sdb sdc; do
+    sched="${SYS_BLOCK_DIR}/${blk}/queue/scheduler"
+    ra="${SYS_BLOCK_DIR}/${blk}/queue/read_ahead_kb"
+    if [ -w "$sched" ] && grep -qw noop "$sched" 2>/dev/null; then
+        printf 'noop\n' > "$sched" 2>/dev/null || true
+    fi
+    if [ -w "$ra" ]; then
+        printf '256\n' > "$ra" 2>/dev/null || true
+    fi
+done

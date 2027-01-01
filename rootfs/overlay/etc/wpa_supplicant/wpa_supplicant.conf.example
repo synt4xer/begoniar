@@ -1,0 +1,11 @@
+# Copy this template to /data/etc/wpa_supplicant.conf with mode 0600 on begonia.
+# Never commit real SSID or PSK credentials to git.
+
+ctrl_interface=/run/wpa_supplicant
+update_config=0
+country=ID
+
+network={
+	ssid="REPLACE_WITH_SSID"
+	psk="REPLACE_WITH_PASSPHRASE"
+}

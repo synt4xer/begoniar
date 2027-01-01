@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+description="Run BusyBox udhcpc for begonia wlan0 DHCPv4"
+
+command="/usr/local/bin/begoniar-wlan-dhcp"
+command_background="yes"
+pidfile="/run/begoniar-wlan-dhcp.pid"
+output_log="/var/log/begoniar-wlan-dhcp.log"
+error_log="/var/log/begoniar-wlan-dhcp.log"
+
+depend() {
+    need localmount
+    after wpa_supplicant begoniar-firewall
+}

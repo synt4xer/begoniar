@@ -1,0 +1,83 @@
+#!/bin/sh
+# Ensure virtual filesystems, essential device nodes, and hostname exist before OpenRC sysinit.
+# Prefer devtmpfs so kernel-managed nodes (/dev/net/tun, /dev/zram0, /dev/ttyGS0, /dev/stpwmt) appear automatically.
+
+LOG="/var/log/begoniar-early-init.log"
+log() {
+    # Never redirect to /dev/null here; calling log() before devtmpfs/mknod
+    # would create a regular file at /dev/null and block mknod.
+    { printf '%s\n' "begoniar-early-init: $*" >>"$LOG"; } 2>&- || true
+}
+
+if ! grep -q " /proc " /proc/mounts 2>&-; then
+    mount -t proc -o nosuid,noexec,nodev proc /proc && log "mounted /proc" || log "failed to mount /proc"
+fi
+
+if ! grep -q " /sys " /proc/mounts 2>&-; then
+    mount -t sysfs -o nosuid,noexec,nodev sysfs /sys && log "mounted /sys" || log "failed to mount /sys"
+fi
+
+if ! grep -q " /dev " /proc/mounts 2>&-; then
+    if mount -t devtmpfs -o nosuid,noexec,mode=0755 devtmpfs /dev >>"$LOG" 2>&1; then
+        log "mounted devtmpfs on /dev"
+    else
+        mount -t tmpfs -o nosuid,noexec,mode=0755,size=10M tmpfs /dev && log "mounted tmpfs fallback on /dev" || log "failed to mount /dev"
+    fi
+fi
+
+seed_char() {
+    path="$1"
+    mode="$2"
+    major="$3"
+    minor="$4"
+    removed=0
+    if [ -e "$path" ] && [ ! -c "$path" ]; then
+        rm -f "$path" && removed=1
+    fi
+    if [ ! -c "$path" ]; then
+        if mknod -m "$mode" "$path" c "$major" "$minor"; then
+            [ "$removed" -eq 1 ] && log "replaced non-char $path" || log "created $path"
+        else
+            log "failed to create $path"
+        fi
+    fi
+}
+
+seed_char /dev/null 666 1 3
+seed_char /dev/zero 666 1 5
+seed_char /dev/full 666 1 7
+seed_char /dev/random 666 1 8
+seed_char /dev/urandom 444 1 9
+seed_char /dev/tty 666 5 0
+seed_char /dev/console 600 5 1
+seed_char /dev/ptmx 666 5 2
+seed_char /dev/kmsg 660 1 11
+
+[ -e /dev/fd ] || ln -snf /proc/self/fd /dev/fd
+[ -e /dev/stdin ] || ln -snf /proc/self/fd/0 /dev/stdin
+[ -e /dev/stdout ] || ln -snf /proc/self/fd/1 /dev/stdout
+[ -e /dev/stderr ] || ln -snf /proc/self/fd/2 /dev/stderr
+
+mkdir -p /dev/pts /dev/shm
+if ! grep -q " /dev/pts " /proc/mounts 2>&-; then
+    mount -t devpts -o nosuid,noexec,gid=5,mode=0620 devpts /dev/pts && log "mounted /dev/pts" || true
+fi
+if ! grep -q " /dev/shm " /proc/mounts 2>&-; then
+    mount -t tmpfs -o nosuid,noexec,nodev,mode=1777 tmpfs /dev/shm && log "mounted /dev/shm" || true
+fi
+
+if [ -r /etc/hostname ]; then
+    hostname -F /etc/hostname && log "set hostname $(hostname)" || log "failed to set hostname"
+fi
+
+if command -v ip >/dev/null 2>&1; then
+    ip link set lo up >>"$LOG" 2>&1 && log "brought up lo" || log "failed to bring up lo"
+elif command -v ifconfig >/dev/null 2>&1; then
+    ifconfig lo 127.0.0.1 netmask 255.0.0.0 up >>"$LOG" 2>&1 && log "brought up lo" || log "failed to bring up lo"
+fi
+
+if [ -c /dev/null ]; then
+    log "ready (dev_null=ok)"
+else
+    log "ERROR: /dev/null is not a char device"
+fi

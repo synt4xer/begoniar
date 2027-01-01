@@ -1,0 +1,101 @@
+#!/bin/sh
+set -eu
+
+SSH_KEY_DIR="${BEGONIAR_SSH_KEY_DIR:-/data/secrets/ssh}"
+SSH_KEYGEN="${SSH_KEYGEN:-/usr/bin/ssh-keygen}"
+AUTH_KEYS_SRC="${BEGONIAR_AUTHORIZED_KEYS_SRC:-/data/secrets/authorized_keys}"
+SSH_RUN_DIR="${BEGONIAR_SSH_RUN_DIR:-/run/begoniar/ssh}"
+
+validate_abs_path() {
+    label="$1"
+    path="$2"
+    case "$path" in
+        /*) ;;
+        *)
+            echo "begoniar-ssh-keys: $label must be an absolute path: $path" >&2
+            exit 1
+            ;;
+    esac
+
+    case "$path" in
+        *..*|*[!a-zA-Z0-9._/-]*)
+            echo "begoniar-ssh-keys: unsafe $label: $path" >&2
+            exit 1
+            ;;
+    esac
+}
+
+validate_abs_path BEGONIAR_SSH_KEY_DIR "$SSH_KEY_DIR"
+validate_abs_path BEGONIAR_AUTHORIZED_KEYS_SRC "$AUTH_KEYS_SRC"
+validate_abs_path BEGONIAR_SSH_RUN_DIR "$SSH_RUN_DIR"
+
+umask 077
+mkdir -p "$SSH_KEY_DIR"
+chmod 0700 "$SSH_KEY_DIR"
+
+ensure_key() {
+    key_type="$1"
+    bits="${2:-}"
+    key_path="$SSH_KEY_DIR/ssh_host_${key_type}_key"
+    pub_path="${key_path}.pub"
+
+    if [ -f "$key_path" ] && [ -f "$pub_path" ]; then
+        return 0
+    fi
+
+    tmp_path="$SSH_KEY_DIR/.ssh_host_${key_type}_key.$$.tmp"
+    tmp_pub="${tmp_path}.pub"
+    rm -f "$tmp_path" "$tmp_pub"
+
+    if [ -n "$bits" ]; then
+        if "$SSH_KEYGEN" -q -t "$key_type" -b "$bits" -N '' -f "$tmp_path"; then
+            :
+        else
+            rc=$?
+            echo "begoniar-ssh-keys: $SSH_KEYGEN failed for $key_type ($bits bits) rc=$rc" >&2
+            rm -f "$tmp_path" "$tmp_pub"
+            return 1
+        fi
+    else
+        if "$SSH_KEYGEN" -q -t "$key_type" -N '' -f "$tmp_path"; then
+            :
+        else
+            rc=$?
+            echo "begoniar-ssh-keys: $SSH_KEYGEN failed for $key_type rc=$rc" >&2
+            rm -f "$tmp_path" "$tmp_pub"
+            return 1
+        fi
+    fi
+
+    if ! chmod 0600 "$tmp_path" || ! chmod 0644 "$tmp_pub"; then
+        echo "begoniar-ssh-keys: chmod failed for $key_type" >&2
+        rm -f "$tmp_path" "$tmp_pub"
+        return 1
+    fi
+
+    mv -f "$tmp_path" "$key_path"
+    mv -f "$tmp_pub" "$pub_path"
+    echo "begoniar-ssh-keys: generated $key_path"
+}
+
+stage_authorized_keys() {
+    dst="$SSH_RUN_DIR/authorized_keys"
+    if [ ! -f "$AUTH_KEYS_SRC" ]; then
+        echo "begoniar-ssh-keys: missing $AUTH_KEYS_SRC; authorized_keys not staged" >&2
+        return 0
+    fi
+
+    mkdir -p "$SSH_RUN_DIR"
+    chmod 0700 "$SSH_RUN_DIR"
+
+    tmp_dst="$SSH_RUN_DIR/.authorized_keys.$$.tmp"
+    rm -f "$tmp_dst"
+    cp "$AUTH_KEYS_SRC" "$tmp_dst"
+    chmod 0600 "$tmp_dst"
+    mv -f "$tmp_dst" "$dst"
+    echo "begoniar-ssh-keys: staged $dst from $AUTH_KEYS_SRC"
+}
+
+ensure_key ed25519
+ensure_key rsa 3072
+stage_authorized_keys

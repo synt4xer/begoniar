@@ -1,0 +1,9 @@
+[package]
+name = "screend"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "screend"
+path = "src/main.rs"

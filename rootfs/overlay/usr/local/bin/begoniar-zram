@@ -27,8 +27,8 @@ compute_default_size() {
         echo "begoniar-zram: invalid or missing MemTotal '$mem_kb' in $MEMINFO_PATH" >&2
         exit 1
     fi
-    # Use 50% of physical RAM for zram disksize (in bytes).
-    printf '%s\n' "$((mem_kb * 1024 / 2))"
+    # Use 50% of physical RAM for zram disksize (in bytes), aligned to 4 KiB pages.
+    printf '%s\n' "$(((mem_kb * 1024 / 2) / 4096 * 4096))"
 }
 
 case "$ACTION" in
@@ -65,9 +65,9 @@ case "$ACTION" in
                 esac
             fi
             if [ -w "$ZRAM_SYSFS/comp_algorithm" ]; then
-                printf '%s\n' "$ZRAM_ALGO" > "$ZRAM_SYSFS/comp_algorithm"
+                echo "$ZRAM_ALGO" > "$ZRAM_SYSFS/comp_algorithm"
             fi
-            printf '%s\n' "$size_bytes" > "$ZRAM_SYSFS/disksize"
+            echo "$size_bytes" > "$ZRAM_SYSFS/disksize"
         fi
         "$MKSWAP" "$ZRAM_DEV" >/dev/null
         "$SWAPON" -p "$ZRAM_PRIORITY" "$ZRAM_DEV"
@@ -77,7 +77,7 @@ case "$ACTION" in
             "$SWAPOFF" "$ZRAM_DEV"
         fi
         if [ -w "$ZRAM_SYSFS/reset" ]; then
-            printf '1\n' > "$ZRAM_SYSFS/reset"
+            echo 1 > "$ZRAM_SYSFS/reset"
         fi
         ;;
     *)

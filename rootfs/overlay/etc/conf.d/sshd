@@ -1,0 +1,4 @@
+# begoniar: host keys are managed under /data/secrets/ssh by begoniar-ssh-keys
+# because the SquashFS root filesystem is read-only.
+sshd_disable_keygen="yes"
+rc_need="localmount begoniar-ssh-keys"

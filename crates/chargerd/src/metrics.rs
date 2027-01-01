@@ -23,9 +23,25 @@ pub fn render_prometheus(
 ) -> String {
     let mut out = String::with_capacity(1024);
 
-    let _ = writeln!(out, "# HELP begoniar_battery_capacity_percent Battery state of charge (0-100).");
-    let _ = writeln!(out, "# TYPE begoniar_battery_capacity_percent gauge");
-    let _ = writeln!(out, "begoniar_battery_capacity_percent {}", snapshot.capacity);
+    let _ = writeln!(
+        out,
+        "# HELP begoniar_battery_capacity_valid Whether battery capacity reading is valid (0-100)."
+    );
+    let _ = writeln!(out, "# TYPE begoniar_battery_capacity_valid gauge");
+    let _ = writeln!(
+        out,
+        "begoniar_battery_capacity_valid {}",
+        u8::from(snapshot.capacity.is_some())
+    );
+
+    if let Some(capacity) = snapshot.capacity {
+        let _ = writeln!(
+            out,
+            "# HELP begoniar_battery_capacity_percent Battery state of charge (0-100)."
+        );
+        let _ = writeln!(out, "# TYPE begoniar_battery_capacity_percent gauge");
+        let _ = writeln!(out, "begoniar_battery_capacity_percent {capacity}");
+    }
 
     let _ = writeln!(out, "# HELP begoniar_battery_voltage_volts Battery voltage in volts.");
     let _ = writeln!(out, "# TYPE begoniar_battery_voltage_volts gauge");
@@ -79,6 +95,39 @@ pub fn render_prometheus(
     );
     let _ = writeln!(out, "# TYPE begoniar_charge_policy_start_capacity gauge");
     let _ = writeln!(out, "begoniar_charge_policy_start_capacity {}", policy.start_capacity);
+
+    let _ = writeln!(
+        out,
+        "# HELP begoniar_charge_policy_stop_voltage_volts Configured fallback stop voltage threshold in volts."
+    );
+    let _ = writeln!(out, "# TYPE begoniar_charge_policy_stop_voltage_volts gauge");
+    let _ = writeln!(
+        out,
+        "begoniar_charge_policy_stop_voltage_volts {:.3}",
+        policy.stop_voltage_uv as f64 / 1_000_000.0
+    );
+
+    let _ = writeln!(
+        out,
+        "# HELP begoniar_charge_policy_start_voltage_volts Configured fallback resume voltage threshold in volts."
+    );
+    let _ = writeln!(out, "# TYPE begoniar_charge_policy_start_voltage_volts gauge");
+    let _ = writeln!(
+        out,
+        "begoniar_charge_policy_start_voltage_volts {:.3}",
+        policy.start_voltage_uv as f64 / 1_000_000.0
+    );
+
+    let _ = writeln!(
+        out,
+        "# HELP begoniar_charge_policy_safety_voltage_volts Configured hard over-voltage safety ceiling in volts."
+    );
+    let _ = writeln!(out, "# TYPE begoniar_charge_policy_safety_voltage_volts gauge");
+    let _ = writeln!(
+        out,
+        "begoniar_charge_policy_safety_voltage_volts {:.3}",
+        policy.safety_voltage_uv as f64 / 1_000_000.0
+    );
 
     let _ = writeln!(
         out,

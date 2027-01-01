@@ -1,0 +1,32 @@
+#!/bin/sh
+set -eu
+
+# Start wpa_supplicant (nl80211) on wlan0 using runtime credentials on /data.
+
+WPA_SUPPLICANT_BIN="${WPA_SUPPLICANT_BIN:-/sbin/wpa_supplicant}"
+WPA_IFACE="${WPA_IFACE:-wlan0}"
+WPA_CONF="${WPA_CONF:-/data/etc/wpa_supplicant.conf}"
+WPA_CTRL_DIR="${WPA_CTRL_DIR:-/run/wpa_supplicant}"
+SYS_NET_DIR="${SYS_NET_DIR:-/sys/class/net}"
+WAIT_SECS="${WAIT_SECS:-15}"
+
+if [ ! -f "$WPA_CONF" ]; then
+    echo "begoniar-wpa: missing config $WPA_CONF (copy /etc/wpa_supplicant/wpa_supplicant.conf.example with mode 0600)" >&2
+    exit 1
+fi
+
+remaining="$WAIT_SECS"
+while [ ! -d "$SYS_NET_DIR/$WPA_IFACE" ] && [ "$remaining" -gt 0 ]; do
+    sleep 1
+    remaining=$((remaining - 1))
+done
+
+if [ ! -d "$SYS_NET_DIR/$WPA_IFACE" ]; then
+    echo "begoniar-wpa: timed out waiting for interface $WPA_IFACE in $SYS_NET_DIR" >&2
+    exit 1
+fi
+
+mkdir -p "$WPA_CTRL_DIR"
+chmod 0750 "$WPA_CTRL_DIR"
+
+exec "$WPA_SUPPLICANT_BIN" -D nl80211 -i "$WPA_IFACE" -c "$WPA_CONF"

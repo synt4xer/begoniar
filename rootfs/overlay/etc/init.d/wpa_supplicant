@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+description="Run wpa_supplicant (nl80211) for begonia wlan0 using /data/etc/wpa_supplicant.conf"
+
+command="/usr/local/bin/begoniar-wpa"
+command_background="yes"
+pidfile="/run/wpa_supplicant.pid"
+output_log="/var/log/wpa_supplicant.log"
+error_log="/var/log/wpa_supplicant.log"
+
+depend() {
+    need localmount
+    after begoniar-wmtd begoniar-firewall
+}

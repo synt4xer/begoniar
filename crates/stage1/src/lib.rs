@@ -12,6 +12,12 @@ pub const USB_MANUFACTURER: &str = "begoniar";
 pub const USB_PRODUCT: &str = "begoniar USB Shell";
 pub const USB0_CIDR: &str = "172.16.42.1/24";
 
+/// Sysfs writes to turn off the LCD backlight early in stage1.
+/// Avoids /sys/class/graphics/fb0/blank because mtkfb on kernel 4.14 hung on blank=4.
+pub const DISPLAY_BLANK_WRITES: &[(&str, &str)] = &[
+    ("/sys/class/leds/lcd-backlight/brightness", "0\n"),
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MountSpec {
     pub fstype: &'static str,
@@ -42,8 +48,33 @@ pub const EARLY_MOUNTS: &[MountSpec] = &[
     },
 ];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TmpfsMountSpec {
+    pub target: &'static str,
+    pub options: &'static str,
+}
+
+/// Mount options for userdata (ext4 on UFS flash): noatime + 60s journal commit
+/// minimize write amplification and extend flash longevity.
+pub const USERDATA_MOUNT_OPTS: &str = "rw,noatime,commit=60";
+
 /// Writable tmpfs mountpoints mounted over the read-only SquashFS rootfs before switch_root.
-pub const WRITABLE_TMPFS_MOUNTS: &[&str] = &["/run", "/tmp"];
+/// /var/log lives in bounded tmpfs (32 MiB) to eliminate continuous daemon/syslog UFS flash wear;
+/// crash logs persist across reboots via kernel pstore/ramoops.
+pub const WRITABLE_TMPFS_MOUNTS: &[TmpfsMountSpec] = &[
+    TmpfsMountSpec {
+        target: "/run",
+        options: "rw,nosuid,nodev,noatime,mode=0755",
+    },
+    TmpfsMountSpec {
+        target: "/tmp",
+        options: "rw,nosuid,nodev,noatime,mode=1777",
+    },
+    TmpfsMountSpec {
+        target: "/var/log",
+        options: "rw,nosuid,nodev,noexec,noatime,mode=0755,size=32m",
+    },
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PersistentBindSpec {
@@ -52,10 +83,7 @@ pub struct PersistentBindSpec {
 }
 
 /// Persistent writable directories backed by userdata and bind-mounted into the read-only slot.
-pub const PERSISTENT_BIND_MOUNTS: &[PersistentBindSpec] = &[PersistentBindSpec {
-    userdata_subdir: "var/log",
-    target: "/var/log",
-}];
+pub const PERSISTENT_BIND_MOUNTS: &[PersistentBindSpec] = &[];
 
 /// Returns ordered (path, content) writes to configure a CDC-NCM + ACM USB gadget via configfs.
 pub fn usb_gadget_writes(gadget_root: &str, udc_name: &str) -> Vec<(String, String)> {
@@ -141,14 +169,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn writable_mount_specs_cover_openrc_and_log_paths() {
-        assert_eq!(WRITABLE_TMPFS_MOUNTS, &["/run", "/tmp"]);
+    fn writable_mount_specs_cover_openrc_paths() {
+        assert_eq!(USERDATA_MOUNT_OPTS, "rw,noatime,commit=60");
         assert_eq!(
-            PERSISTENT_BIND_MOUNTS,
-            &[PersistentBindSpec {
-                userdata_subdir: "var/log",
-                target: "/var/log",
-            }]
+            WRITABLE_TMPFS_MOUNTS,
+            &[
+                TmpfsMountSpec {
+                    target: "/run",
+                    options: "rw,nosuid,nodev,noatime,mode=0755",
+                },
+                TmpfsMountSpec {
+                    target: "/tmp",
+                    options: "rw,nosuid,nodev,noatime,mode=1777",
+                },
+                TmpfsMountSpec {
+                    target: "/var/log",
+                    options: "rw,nosuid,nodev,noexec,noatime,mode=0755,size=32m",
+                },
+            ]
+        );
+        assert_eq!(PERSISTENT_BIND_MOUNTS, &[]);
+    }
+
+    #[test]
+    fn display_blank_writes_disable_backlight_without_fb_blank() {
+        assert_eq!(
+            DISPLAY_BLANK_WRITES,
+            &[("/sys/class/leds/lcd-backlight/brightness", "0\n")]
         );
     }
 }

@@ -138,6 +138,31 @@ pub fn parse_input_event(buf: &[u8]) -> Option<(u16, u16, i32)> {
     Some((ev_type, code, value))
 }
 
+/// Number of bytes queried via `EVIOCGKEY` (covers keycodes 0..768).
+pub const EVIOCGKEY_LEN: usize = 96;
+
+/// Linux `EVIOCGKEY(len)` ioctl request number (`_IOR('E', 0x18, len)`).
+pub const fn eviocgkey_request(len: usize) -> usize {
+    (2usize << 30) | (len << 16) | ((b'E' as usize) << 8) | 0x18
+}
+
+/// Inspects an `EVIOCGKEY` bitmask for currently held volume keys.
+/// Volume-Down (USB Rescue Mode) always takes precedence over Volume-Up (alternate slot).
+pub fn key_override_from_key_bits(bits: &[u8]) -> KeyOverride {
+    let is_set = |code: u16| -> bool {
+        let byte = (code as usize) / 8;
+        let bit = (code as usize) % 8;
+        bits.get(byte).is_some_and(|b| (b & (1 << bit)) != 0)
+    };
+    if is_set(crate::boot_state::KEY_VOLUMEDOWN) {
+        KeyOverride::UsbRescueMode
+    } else if is_set(crate::boot_state::KEY_VOLUMEUP) {
+        KeyOverride::ForceAlternateSlot
+    } else {
+        KeyOverride::None
+    }
+}
+
 /// Scans a raw buffer of 64-bit `input_event` records and returns the highest-priority key override.
 /// Volume-Down (USB Rescue Mode) always takes precedence over Volume-Up (alternate slot).
 pub fn key_override_from_events(buf: &[u8]) -> KeyOverride {

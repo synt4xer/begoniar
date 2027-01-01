@@ -1,0 +1,15 @@
+#!/sbin/openrc-run
+description="Ensure persistent SSH host keys exist on writable /data/secrets/ssh"
+
+depend() {
+    need localmount
+    before sshd
+}
+
+start() {
+    ebegin "Ensuring persistent SSH host keys"
+    mkdir -p /var/log
+    /usr/local/bin/begoniar-ssh-keys >>/var/log/begoniar-ssh-keys.log 2>&1
+    rc=$?
+    eend "$rc"
+}

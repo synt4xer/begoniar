@@ -22,4 +22,5 @@ chmod 0700 "$STATE_DIR"
 exec "$TAILSCALED_BIN" \
     --state="$STATE_FILE" \
     --socket="$SOCKET_PATH" \
-    --tun="$TUN_NAME"
+    --tun="$TUN_NAME" \
+    --no-logs-no-support

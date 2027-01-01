@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+description="Apply begoniar sysctl and UFS block queue optimizations"
+
+depend() {
+    need localmount
+    before networking
+}
+
+start() {
+    ebegin "Applying begoniar kernel and UFS tuning"
+    /usr/local/bin/begoniar-sysctl
+    eend $?
+}

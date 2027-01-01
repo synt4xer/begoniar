@@ -9,5 +9,5 @@ error_log="/var/log/begoniar-tailscaled.log"
 
 depend() {
     need localmount net begoniar-firewall
-    after begoniar-wmtd begoniar-boot-ok
+    after begoniar-wmtd begoniar-boot-ok wpa_supplicant begoniar-wlan-dhcp
 }

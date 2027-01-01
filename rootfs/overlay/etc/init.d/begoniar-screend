@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+description="Minimal read-only /dev/fb0 Status Screen daemon woken by short KEY_POWER press"
+
+command="/usr/local/bin/screend"
+command_background="yes"
+pidfile="/run/begoniar-screend.pid"
+output_log="/var/log/begoniar-screend.log"
+error_log="/var/log/begoniar-screend.log"
+
+depend() {
+    need localmount
+    after begoniar-boot-ok
+}

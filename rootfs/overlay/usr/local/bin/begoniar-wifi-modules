@@ -8,11 +8,15 @@ set -eu
 phase="${1:-}"
 KVER="${KVER:-$(uname -r)}"
 MOD_DIR="${MOD_DIR:-/lib/modules/$KVER}"
+DETECT_DEV="${DETECT_DEV:-/dev/wmtdetect}"
 STPWMT_DEV="${STPWMT_DEV:-/dev/stpwmt}"
+WMT_WIFI_DEV="${WMT_WIFI_DEV:-/dev/wmtWifi}"
 FIRMWARE_DIR="${FIRMWARE_DIR:-/vendor/firmware}"
+FIRMWARE_TIMEOUT_PATH="${FIRMWARE_TIMEOUT_PATH:-/sys/class/firmware/timeout}"
+WMTD_METRICS_URL="${WMTD_METRICS_URL:-http://127.0.0.1:9109/metrics}"
 INSMOD="${INSMOD:-insmod}"
 MODPROBE="${MODPROBE:-modprobe}"
-WAIT_SECS="${WAIT_SECS:-10}"
+WAIT_SECS="${WAIT_SECS:-15}"
 
 load_module() {
     mod_name="$1"
@@ -37,20 +41,48 @@ wait_for_device() {
     fi
 }
 
+wait_for_wmtd_ready() {
+    remaining="$WAIT_SECS"
+    while [ "$remaining" -gt 0 ]; do
+        if wget -qO- -T 1 "$WMTD_METRICS_URL" 2>/dev/null | grep -q '^begoniar_wmtd_ready 1$'; then
+            return 0
+        fi
+        sleep 1
+        remaining=$((remaining - 1))
+    done
+    echo "begoniar-wifi-modules: timed out waiting for wmtd ready at $WMTD_METRICS_URL" >&2
+    exit 1
+}
+
 case "$phase" in
     pre)
         if [ ! -d "$FIRMWARE_DIR" ]; then
             echo "begoniar-wifi-modules: firmware directory missing: $FIRMWARE_DIR" >&2
             exit 1
         fi
-        if [ ! -e "$STPWMT_DEV" ]; then
+        if [ -w "$FIRMWARE_TIMEOUT_PATH" ]; then
+            echo 1 > "$FIRMWARE_TIMEOUT_PATH" 2>/dev/null || true
+        fi
+        if [ ! -e "$STPWMT_DEV" ] && [ ! -e "$DETECT_DEV" ]; then
             load_module "wmt_drv"
-            wait_for_device "$STPWMT_DEV"
+            remaining="$WAIT_SECS"
+            while [ ! -e "$STPWMT_DEV" ] && [ ! -e "$DETECT_DEV" ] && [ "$remaining" -gt 0 ]; do
+                sleep 1
+                remaining=$((remaining - 1))
+            done
+            if [ ! -e "$STPWMT_DEV" ] && [ ! -e "$DETECT_DEV" ]; then
+                echo "begoniar-wifi-modules: timed out waiting for $DETECT_DEV or $STPWMT_DEV" >&2
+                exit 1
+            fi
         fi
         ;;
     post)
+        wait_for_device "$STPWMT_DEV"
+        wait_for_wmtd_ready
         load_module "wmt_chrdev_wifi"
         load_module "wlan_drv_gen4m"
+        wait_for_device "$WMT_WIFI_DEV"
+        echo 1 > "$WMT_WIFI_DEV"
         ;;
     *)
         echo "Usage: begoniar-wifi-modules {pre|post}" >&2
