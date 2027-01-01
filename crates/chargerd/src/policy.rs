@@ -98,6 +98,7 @@ pub struct BatterySnapshot {
     pub status: String,
     pub input_suspended: bool,
     pub usb_online: bool,
+    pub external_power_online: bool,
 }
 
 impl BatterySnapshot {

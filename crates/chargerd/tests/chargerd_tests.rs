@@ -87,6 +87,7 @@ fn snap(capacity: Option<u8>, temp_tenth_c: i32, suspended: bool) -> BatterySnap
         },
         input_suspended: suspended,
         usb_online: true,
+        external_power_online: true,
     }
 }
 
@@ -326,6 +327,7 @@ fn active_ac_charging_voltage_does_not_oscillate_with_valid_capacity() {
         status: "Charging".into(),
         input_suspended: false,
         usb_online: false,
+        external_power_online: true,
     };
     let d = evaluate(&policy, &observed_charging, false);
     assert!(!d.suspend_input);
@@ -434,6 +436,7 @@ fn begonia_sysfs_replay_and_thermal_filtering() {
     assert_eq!(battery.status, "Charging");
     assert!(!battery.input_suspended);
     assert!(battery.usb_online);
+    assert!(battery.external_power_online);
 
     let zones = read_thermal_zones(&fs).expect("thermal zones");
     let zone_names: Vec<&str> = zones.iter().map(|z| z.zone.as_str()).collect();
@@ -459,15 +462,20 @@ fn normalizes_stuck_charging_status_when_all_external_supplies_offline() {
         .insert("/sys/class/power_supply/battery/status".into(), "Charging\n".into());
     fs.files
         .insert("/sys/class/power_supply/usb/online".into(), "0\n".into());
-    assert_eq!(read_battery_snapshot(&fs).unwrap().status, "Discharging");
+    let offline = read_battery_snapshot(&fs).unwrap();
+    assert_eq!(offline.status, "Discharging");
+    assert!(!offline.usb_online);
+    assert!(!offline.external_power_online);
 
     fs.files
         .insert("/sys/class/power_supply/ac/online".into(), "0\n".into());
     fs.files
         .insert("/sys/class/power_supply/charger/online".into(), "0\n".into());
-    assert_eq!(read_battery_snapshot(&fs).unwrap().status, "Discharging");
+    let all_offline = read_battery_snapshot(&fs).unwrap();
+    assert_eq!(all_offline.status, "Discharging");
+    assert!(!all_offline.external_power_online);
 
-    // Any single external supply online keeps Charging.
+    // Any single external supply online keeps Charging and marks external_power_online true.
     for online_path in [
         "/sys/class/power_supply/usb/online",
         "/sys/class/power_supply/ac/online",
@@ -483,11 +491,18 @@ fn normalizes_stuck_charging_status_when_all_external_supplies_offline() {
         s.files
             .insert("/sys/class/power_supply/charger/online".into(), "0\n".into());
         s.files.insert(online_path.into(), "1\n".into());
+        let snap = read_battery_snapshot(&s).unwrap();
         assert_eq!(
-            read_battery_snapshot(&s).unwrap().status,
+            snap.status,
             "Charging",
             "{online_path}=1 should preserve Charging"
         );
+        assert!(
+            snap.external_power_online,
+            "{online_path}=1 should set external_power_online=true"
+        );
+        let expected_usb = online_path.ends_with("/usb/online");
+        assert_eq!(snap.usb_online, expected_usb);
     }
 }
 
@@ -506,6 +521,7 @@ fn prometheus_output_contains_expected_metrics() {
     assert!(body.contains("begoniar_battery_current_amperes -0.6634\n"));
     assert!(body.contains("begoniar_battery_temp_celsius 31.50\n"));
     assert!(body.contains("begoniar_usb_online 1\n"));
+    assert!(body.contains("begoniar_external_power_online 1\n"));
     assert!(body.contains("begoniar_charge_input_suspended 0\n"));
     assert!(body.contains(
         "begoniar_thermal_zone_temp_celsius{zone=\"thermal_zone4\",type=\"mtktscpu\"} 42.10\n"

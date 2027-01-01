@@ -111,8 +111,9 @@ pub fn read_battery_snapshot(reader: &dyn SysfsReader) -> Result<BatterySnapshot
     let usb_online = read_i64(reader, &format!("{USB_PATH}/online")).unwrap_or(0) != 0;
     let ac_online = read_i64(reader, &format!("{AC_PATH}/online")).unwrap_or(0) != 0;
     let charger_online = read_i64(reader, &format!("{CHARGER_PATH}/online")).unwrap_or(0) != 0;
+    let external_power_online = usb_online || ac_online || charger_online;
     let raw_status = read_trimmed(reader, &format!("{BATTERY_PATH}/status"))?;
-    let status = normalize_battery_status(&raw_status, usb_online || ac_online || charger_online);
+    let status = normalize_battery_status(&raw_status, external_power_online);
 
     Ok(BatterySnapshot {
         capacity,
@@ -122,6 +123,7 @@ pub fn read_battery_snapshot(reader: &dyn SysfsReader) -> Result<BatterySnapshot
         status,
         input_suspended,
         usb_online,
+        external_power_online,
     })
 }
 

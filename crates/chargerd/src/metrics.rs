@@ -73,6 +73,17 @@ pub fn render_prometheus(
 
     let _ = writeln!(
         out,
+        "# HELP begoniar_external_power_online Whether any external power input (usb, ac, or charger) is online."
+    );
+    let _ = writeln!(out, "# TYPE begoniar_external_power_online gauge");
+    let _ = writeln!(
+        out,
+        "begoniar_external_power_online {}",
+        u8::from(snapshot.external_power_online)
+    );
+
+    let _ = writeln!(
+        out,
         "# HELP begoniar_charge_input_suspended Whether input_suspend is enabled (1=suspended)."
     );
     let _ = writeln!(out, "# TYPE begoniar_charge_input_suspended gauge");
